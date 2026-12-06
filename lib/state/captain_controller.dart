@@ -17,6 +17,40 @@ import '../services/osm_service.dart';
 import '../services/permission_service.dart';
 
 class CaptainController extends ChangeNotifier {
+  static String friendlyErrorMessage(
+    Object error, {
+    String fallback = 'Something went wrong. Please try again.',
+  }) {
+    final raw = error.toString().trim();
+    if (raw.isEmpty) return fallback;
+    final lower = raw.toLowerCase();
+    if (lower.contains('socketexception') ||
+        lower.contains('clientexception') ||
+        lower.contains('connection reset') ||
+        lower.contains('timed out') ||
+        lower.contains('failed host lookup') ||
+        lower.contains('errno')) {
+      return 'Network connection interrupted. Please check your internet and try again.';
+    }
+    if (lower.contains('cashfree') ||
+        lower.contains('razorpay') ||
+        lower.contains('owner vault') ||
+        lower.contains('owner panel') ||
+        lower.contains('kyc') ||
+        lower.contains('link_creation') ||
+        lower.contains('functionexception') ||
+        lower.contains('gateway')) {
+      return 'Online payment is temporarily unavailable. Please try again shortly.';
+    }
+    if (lower.contains('exception') ||
+        lower.contains('uri=') ||
+        lower.contains('port =') ||
+        lower.contains('http')) {
+      return fallback;
+    }
+    return raw;
+  }
+
   final math.Random _random = math.Random();
   Timer? _resendTimer;
   Timer? _syncTimer;
@@ -323,7 +357,7 @@ class CaptainController extends ChangeNotifier {
         body: {'phone': formatted, 'channel': channel},
       );
       if (res.status != 200) {
-        return 'Failed to send OTP (${res.status}): ${res.data}';
+        return 'Unable to send OTP right now. Please try again.';
       }
       _pendingPhone = formatted;
       _otpChannel = channel;
@@ -331,7 +365,10 @@ class CaptainController extends ChangeNotifier {
       notifyListeners();
       return null;
     } catch (e) {
-      return 'OTP error: $e';
+      return friendlyErrorMessage(
+        e,
+        fallback: 'Unable to send OTP right now. Please try again.',
+      );
     }
   }
 
@@ -364,7 +401,10 @@ class CaptainController extends ChangeNotifier {
       await prefs.setString('captain_phone', _pendingPhone);
       return null;
     } catch (e) {
-      return 'Verification failed: $e';
+      return friendlyErrorMessage(
+        e,
+        fallback: 'OTP verification failed. Please check the code and try again.',
+      );
     }
   }
 
@@ -528,7 +568,10 @@ class CaptainController extends ChangeNotifier {
       await refreshCaptainState();
       return null;
     } catch (e) {
-      return 'KYC upload failed: $e';
+      return friendlyErrorMessage(
+        e,
+        fallback: 'Could not upload documents. Please try again.',
+      );
     }
   }
 
@@ -576,7 +619,10 @@ class CaptainController extends ChangeNotifier {
       await refreshCaptainState();
       return null;
     } catch (e) {
-      return 'Vehicle change request failed: $e';
+      return friendlyErrorMessage(
+        e,
+        fallback: 'Could not submit vehicle change request. Please try again.',
+      );
     }
   }
 
@@ -869,6 +915,15 @@ class CaptainController extends ChangeNotifier {
     } else {
       _activeTrip = null;
       _navRoute = [];
+      if (_captain != null && _captain!['duty_status'] == 'on_ride') {
+        try {
+          await _db
+              .from('captains')
+              .update({'duty_status': 'free'})
+              .eq('id', _captain!['id']);
+          _captain!['duty_status'] = 'free';
+        } catch (_) {}
+      }
       if (_awaitingPaymentTrip != null) {
         try {
           final paidCheck = await _db
@@ -1047,9 +1102,9 @@ class CaptainController extends ChangeNotifier {
 
   /// Toggles ON DUTY (free) <-> OFFLINE. Enforces ₹100 minimum maintenance balance unless Daily Pass active.
   Future<String?> toggleDuty(bool goOnline) async {
-    if (_captain == null) return 'Complete KYC first.';
-    if (!isApproved) return 'Your KYC is not approved yet.';
-    if (isOnRide) return 'Finish your active trip before going offline.';
+    if (_captain == null) return 'Complete your profile verification first.';
+    if (!isApproved) return 'Your profile verification is pending approval.';
+    if (_activeTrip != null) return 'Finish your active trip before going offline.';
 
     if (goOnline) {
       final wallet = (_captain!['prepaid_wallet'] as num? ?? 0).toInt();
@@ -1195,7 +1250,7 @@ class CaptainController extends ChangeNotifier {
       'collected_to_company': collectedToCompany,
       'captain_wallet_delta': (deltaRes as num? ?? 0).toInt(),
       'over_km': overKm,
-      'payment_status': payMethod == 'wallet' ? 'paid' : 'pending',
+      'payment_status': (payMethod == 'cash' || payMethod == 'wallet') ? 'paid' : 'pending',
     };
     _trackedRideId = '';
     _trackedRideKm = 0;
@@ -1261,9 +1316,15 @@ class CaptainController extends ChangeNotifier {
         }
         return null;
       }
-      return (map?['error'] ?? 'Online gateway KYC/keys pending in Owner Vault.').toString();
+      return friendlyErrorMessage(
+        map?['error'] ?? '',
+        fallback: 'Online payment is temporarily unavailable. Please collect Cash.',
+      );
     } catch (e) {
-      return 'Gateway error: $e';
+      return friendlyErrorMessage(
+        e,
+        fallback: 'Unable to open online payment right now. Please try again.',
+      );
     }
   }
 
@@ -1282,7 +1343,10 @@ class CaptainController extends ChangeNotifier {
       }
       return res?.toString() ?? 'Could not switch to Cash.';
     } catch (e) {
-      return 'Switch failed: $e';
+      return friendlyErrorMessage(
+        e,
+        fallback: 'Could not switch to Cash. Please try again.',
+      );
     }
   }
 
@@ -1297,7 +1361,10 @@ class CaptainController extends ChangeNotifier {
       await refreshCaptainState();
       return null;
     } catch (e) {
-      return 'Photo upload failed: $e';
+      return friendlyErrorMessage(
+        e,
+        fallback: 'Photo upload failed. Please try again.',
+      );
     }
   }
 
@@ -1325,9 +1392,15 @@ class CaptainController extends ChangeNotifier {
         }
         return null;
       }
-      return (map?['error'] ?? 'Online gateway not active yet (KYC Pending in Owner Vault).').toString();
+      return friendlyErrorMessage(
+        map?['error'] ?? '',
+        fallback: 'Online recharge is temporarily unavailable. Please try again shortly.',
+      );
     } catch (e) {
-      return 'Recharge failed: $e';
+      return friendlyErrorMessage(
+        e,
+        fallback: 'Recharge failed. Please check your internet and try again.',
+      );
     }
   }
 
@@ -1371,7 +1444,10 @@ class CaptainController extends ChangeNotifier {
       });
       return null;
     } catch (e) {
-      return 'Ticket submit failed: $e';
+      return friendlyErrorMessage(
+        e,
+        fallback: 'Could not submit support ticket. Please try again.',
+      );
     }
   }
 
@@ -1409,7 +1485,10 @@ class CaptainController extends ChangeNotifier {
       await refreshCaptainState();
       return null;
     } catch (e) {
-      return 'Update failed: $e';
+      return friendlyErrorMessage(
+        e,
+        fallback: 'Could not update bank/UPI details. Please try again.',
+      );
     }
   }
 
@@ -1484,7 +1563,10 @@ class CaptainController extends ChangeNotifier {
       await refreshCaptainState();
       return msg.isNotEmpty ? msg : 'Withdrawal failed';
     } catch (e) {
-      return 'Withdrawal failed: $e';
+      return friendlyErrorMessage(
+        e,
+        fallback: 'Withdrawal request could not be completed. Please try again.',
+      );
     }
   }
 

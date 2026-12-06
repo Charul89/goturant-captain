@@ -116,12 +116,12 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              'Work Zone & Ghar Wapsi Mode',
+              'Work Zone Mode',
               style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
             ),
             const SizedBox(height: 6),
             const Text(
-              'When going home, turn ON Ghar Wapsi to only see rides moving toward your saved Home area.',
+              'Turn ON Work Zone to receive rides heading toward your saved preferred area.',
               style: TextStyle(fontSize: 12, color: AppTheme.mutedText),
             ),
             const SizedBox(height: 12),
@@ -166,7 +166,7 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen> {
                   );
                   if (ctx.mounted) Navigator.pop(ctx);
                 },
-                child: Text(ctrl.gharWapsiMode ? 'Turn OFF Ghar Wapsi Mode' : 'Activate Ghar Wapsi / Work Zone'),
+                child: Text(ctrl.gharWapsiMode ? 'Turn OFF Work Zone Mode' : 'Activate Work Zone Mode'),
               ),
             ),
           ],
@@ -511,7 +511,7 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen> {
                         ),
                         backgroundColor: Colors.white,
                         label: Text(
-                          ctrl.gharWapsiMode ? 'Work Zone: Ghar Wapsi ON' : 'Work Zone',
+                          ctrl.gharWapsiMode ? 'Work Zone: ON' : 'Work Zone',
                           style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12, color: Colors.black87),
                         ),
                         onPressed: () => _openWorkZoneSheet(context, ctrl),

@@ -887,7 +887,7 @@ class _CaptainEarningsScreenState extends State<CaptainEarningsScreen> {
                   if (ctrl.activePaymentGateway == 'manual') ...[
                     const SizedBox(height: 8),
                     const Text(
-                      'Cashfree / Razorpay auto-recharge activates immediately once Owner Panel keys are enabled.',
+                      'Add money anytime securely via UPI, Cards, or NetBanking.',
                       style: TextStyle(color: Colors.amberAccent, fontSize: 11),
                     ),
                   ],
