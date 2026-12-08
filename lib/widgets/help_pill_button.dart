@@ -55,6 +55,7 @@ Future<void> showGoTurantHelpSheet({
     'Payout / Withdrawal Hold',
     'Customer / Payment Issue',
     'KYC / Vehicle Approval',
+    'Captain App Feedback',
     'General Captain Support',
   ];
   String selectedTopic = topics.first;

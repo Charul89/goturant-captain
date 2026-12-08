@@ -21,6 +21,22 @@ class CaptainController extends ChangeNotifier {
     Object error, {
     String fallback = 'Something went wrong. Please try again.',
   }) {
+    if (error is FunctionException) {
+      final details = error.details;
+      if (details is Map && details['error'] != null) {
+        final msg = details['error'].toString().trim();
+        final lowerMsg = msg.toLowerCase();
+        if (msg.isNotEmpty &&
+            !lowerMsg.contains('cashfree') &&
+            !lowerMsg.contains('razorpay') &&
+            !lowerMsg.contains('owner vault') &&
+            !lowerMsg.contains('owner panel') &&
+            !lowerMsg.contains('kyc')) {
+          return msg;
+        }
+      }
+      return fallback;
+    }
     final raw = error.toString().trim();
     if (raw.isEmpty) return fallback;
     final lower = raw.toLowerCase();
@@ -38,7 +54,6 @@ class CaptainController extends ChangeNotifier {
         lower.contains('owner panel') ||
         lower.contains('kyc') ||
         lower.contains('link_creation') ||
-        lower.contains('functionexception') ||
         lower.contains('gateway')) {
       return 'Online payment is temporarily unavailable. Please try again shortly.';
     }
@@ -70,7 +85,7 @@ class CaptainController extends ChangeNotifier {
   bool _isHindi = false;
   bool _isDark = false;
   String _pendingPhone = '';
-  String _otpChannel = 'whatsapp';
+  String _otpChannel = 'sms';
   int _resendSeconds = 0;
 
   Map<String, dynamic>? _profile;
@@ -356,8 +371,12 @@ class CaptainController extends ChangeNotifier {
         'send-otp',
         body: {'phone': formatted, 'channel': channel},
       );
-      if (res.status != 200) {
-        return 'Unable to send OTP right now. Please try again.';
+      final map = res.data is Map ? Map<String, dynamic>.from(res.data as Map) : null;
+      if (res.status != 200 || map?['ok'] == false) {
+        return friendlyErrorMessage(
+          map?['error'] ?? '',
+          fallback: 'Unable to send OTP right now. Please try again.',
+        );
       }
       _pendingPhone = formatted;
       _otpChannel = channel;
@@ -1449,6 +1468,21 @@ class CaptainController extends ChangeNotifier {
         fallback: 'Could not submit support ticket. Please try again.',
       );
     }
+  }
+
+  Future<String?> submitFeedback({
+    required int stars,
+    required String category,
+    required String comment,
+  }) async {
+    if (_profile == null) return 'Login required.';
+    final clean = comment.trim();
+    if (clean.isEmpty) return 'Please enter your feedback first.';
+    return submitSupportTicket(
+      subject: 'Captain Feedback ($stars/5 ★) • $category',
+      message: clean,
+      sourceScreen: 'captain_app_feedback',
+    );
   }
 
   Future<String?> updatePayoutAccount({

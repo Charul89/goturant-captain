@@ -1169,6 +1169,19 @@ class _CaptainEarningsScreenState extends State<CaptainEarningsScreen> {
                   ),
                 ),
             const SizedBox(height: 12),
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.rate_review_outlined, color: AppTheme.primaryYellowDark),
+                title: const Text('Share Captain Feedback', style: TextStyle(fontWeight: FontWeight.w800)),
+                subtitle: const Text(
+                  'Rate your app experience or suggest new features',
+                  style: TextStyle(fontSize: 11),
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => _openFeedbackSheet(context, ctrl),
+              ),
+            ),
+            const SizedBox(height: 8),
             // Dynamic Contact Us Card
             Card(
               child: ListTile(
@@ -1210,6 +1223,122 @@ class _CaptainEarningsScreenState extends State<CaptainEarningsScreen> {
             ),
           ],
         ],
+      ),
+    );
+  }
+
+  void _openFeedbackSheet(BuildContext context, CaptainController ctrl) {
+    int stars = 5;
+    final cats = ['Ride Alerts', 'Payouts & Wallet', 'Work Zone & Map', 'Suggestion'];
+    String selectedCat = cats.first;
+    final commentCtrl = TextEditingController();
+    bool submitting = false;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModal) => Padding(
+          padding: EdgeInsets.fromLTRB(
+            18,
+            18,
+            18,
+            MediaQuery.of(ctx).viewInsets.bottom + 20,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Row(
+                  children: [
+                    Icon(Icons.rate_review, color: AppTheme.primaryYellowDark),
+                    SizedBox(width: 8),
+                    Text(
+                      'Share Captain Feedback',
+                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                const Text('Rate your Captain app experience',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 6),
+                Row(
+                  children: List.generate(5, (i) {
+                    final s = i + 1;
+                    return IconButton(
+                      onPressed: () => setModal(() => stars = s),
+                      icon: Icon(
+                        s <= stars ? Icons.star : Icons.star_border,
+                        color: AppTheme.primaryYellowDark,
+                        size: 30,
+                      ),
+                    );
+                  }),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: cats.map((c) {
+                    return ChoiceChip(
+                      label: Text(c, style: const TextStyle(fontSize: 11)),
+                      selected: selectedCat == c,
+                      onSelected: (_) => setModal(() => selectedCat = c),
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: commentCtrl,
+                  maxLines: 3,
+                  decoration: const InputDecoration(
+                    labelText: 'Your Feedback / Suggestion',
+                    hintText: 'Share ideas or issues to help improve GoTurant Captain...',
+                  ),
+                ),
+                const SizedBox(height: 14),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton(
+                    onPressed: submitting
+                        ? null
+                        : () async {
+                            setModal(() => submitting = true);
+                            final err = await ctrl.submitFeedback(
+                              stars: stars,
+                              category: selectedCat,
+                              comment: commentCtrl.text,
+                            );
+                            if (ctx.mounted) {
+                              setModal(() => submitting = false);
+                              if (err == null) {
+                                Navigator.pop(ctx);
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text('Thank you! Feedback submitted to GoTurant.'),
+                                    ),
+                                  );
+                                }
+                              } else {
+                                ScaffoldMessenger.of(ctx).showSnackBar(
+                                  SnackBar(content: Text(err)),
+                                );
+                              }
+                            }
+                          },
+                    child: Text(submitting ? 'Submitting...' : 'Submit Feedback'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
