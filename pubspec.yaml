@@ -1,7 +1,7 @@
 name: goturant_captain
 description: "GoTurant Captain App (Android & iOS) - KYC, Vehicle Change Requests, Smart Drop PIN, Cash/Online Accounting, 1-Yr History & Live Dispatch."
 publish_to: 'none'
-version: 2.0.5+7
+version: 2.0.6+8
 
 environment:
   sdk: '>=3.2.0 <4.0.0'

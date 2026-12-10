@@ -14,40 +14,45 @@ class CaptainLoginScreen extends StatefulWidget {
 
 class _CaptainLoginScreenState extends State<CaptainLoginScreen> {
   final _phoneCtrl = TextEditingController();
-  final _otpCtrl = TextEditingController();
-  bool _otpSent = false;
+  final _nameCtrl = TextEditingController();
   bool _loading = false;
+  bool _prefilledName = false;
   String? _error;
 
   @override
   void dispose() {
     _phoneCtrl.dispose();
-    _otpCtrl.dispose();
+    _nameCtrl.dispose();
     super.dispose();
   }
 
-  Future<void> _send(String channel) async {
+  Future<void> _signInGoogle() async {
     final ctrl = context.read<CaptainController>();
     setState(() {
       _loading = true;
       _error = null;
     });
-    final err = await ctrl.sendOtp(_phoneCtrl.text, channel);
+    final err = await ctrl.signInWithGoogle();
     if (!mounted) return;
     setState(() {
       _loading = false;
       _error = err;
-      if (err == null) _otpSent = true;
     });
   }
 
-  Future<void> _verify() async {
+  Future<void> _completeGooglePhone() async {
     final ctrl = context.read<CaptainController>();
     setState(() {
       _loading = true;
       _error = null;
     });
-    final err = await ctrl.verifyOtp(_otpCtrl.text);
+    final effectiveName = _nameCtrl.text.trim().isNotEmpty
+        ? _nameCtrl.text.trim()
+        : ctrl.pendingGoogleName;
+    final err = await ctrl.completeGooglePhoneSignup(
+      rawPhone: _phoneCtrl.text,
+      fullName: effectiveName,
+    );
     if (!mounted) return;
     setState(() {
       _loading = false;
@@ -112,6 +117,16 @@ class _CaptainLoginScreenState extends State<CaptainLoginScreen> {
   @override
   Widget build(BuildContext context) {
     final ctrl = context.watch<CaptainController>();
+    if (ctrl.needsGooglePhone && !_prefilledName && ctrl.pendingGoogleName.isNotEmpty) {
+      _prefilledName = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _nameCtrl.text.isEmpty) {
+          _nameCtrl.text = ctrl.pendingGoogleName;
+        }
+      });
+    } else if (!ctrl.needsGooglePhone && _prefilledName) {
+      _prefilledName = false;
+    }
 
     return Scaffold(
       backgroundColor: ctrl.isDark ? AppTheme.darkBg : Colors.white,
@@ -253,115 +268,147 @@ class _CaptainLoginScreenState extends State<CaptainLoginScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('10-digit Mobile Number',
-                        style: TextStyle(fontWeight: FontWeight.w700)),
-                    const SizedBox(height: 8),
-                    TextField(
-                      controller: _phoneCtrl,
-                      keyboardType: TextInputType.phone,
-                      maxLength: 10,
-                      enabled: !_otpSent,
-                      decoration: const InputDecoration(
-                        prefixText: '+91 ',
-                        counterText: '',
+                    if (!ctrl.needsGooglePhone) ...[
+                      Text(
+                        ctrl.isHindi
+                            ? '1-टैप Google साइन-इन (बिल्कुल मुफ्त)'
+                            : 'Instant 1-Tap Google Sign-In',
+                        style: const TextStyle(
+                            fontWeight: FontWeight.w800, fontSize: 15),
                       ),
-                    ),
-                    if (!_otpSent) ...[
-                      const SizedBox(height: 14),
-                      SizedBox(
-                        width: double.infinity,
-                        child: ElevatedButton.icon(
-                          onPressed: _loading ? null : () => _send('sms'),
-                          icon: const Icon(Icons.sms_outlined),
-                          label: Text(_loading
-                              ? 'Sending SMS OTP...'
-                              : 'Send OTP via SMS'),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      const Text(
-                        'We will send a 6-digit verification code via SMS to your mobile number.',
-                        style: TextStyle(
-                          fontSize: 11,
+                      const SizedBox(height: 6),
+                      Text(
+                        ctrl.isHindi
+                            ? 'ड्राइविंग शुरू करने के लिए अपने Google अकाउंट से तुरंत लॉगिन करें।'
+                            : 'Sign in securely with your Google account to complete KYC and go On Duty.',
+                        style: const TextStyle(
+                          fontSize: 12,
                           color: AppTheme.mutedText,
                         ),
                       ),
-                    ] else ...[
-                      const SizedBox(height: 12),
-                      Text(
-                        'OTP sent to ${ctrl.pendingPhone} via ${ctrl.otpChannel.toUpperCase()}',
-                        style: const TextStyle(
-                            color: AppTheme.ecoGreen,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 12),
+                      const SizedBox(height: 16),
+                      SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton(
+                          onPressed: _loading ? null : _signInGoogle,
+                          style: OutlinedButton.styleFrom(
+                            backgroundColor:
+                                ctrl.isDark ? AppTheme.charcoal : Colors.white,
+                            foregroundColor:
+                                ctrl.isDark ? Colors.white : AppTheme.charcoal,
+                            side: BorderSide(
+                              color: ctrl.isDark
+                                  ? Colors.white24
+                                  : const Color(0xFFCBD5E1),
+                              width: 1.5,
+                            ),
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              const _CaptainGoogleGIcon(size: 20),
+                              const SizedBox(width: 10),
+                              Text(
+                                _loading
+                                    ? 'Opening Google...'
+                                    : (ctrl.isHindi
+                                        ? 'Google से लॉगिन करें'
+                                        : 'Continue with Google'),
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 15,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
-                      const SizedBox(height: 8),
-                      const Text(
-                        'Enter 6-digit OTP',
-                        style: TextStyle(
-                            fontSize: 12, fontWeight: FontWeight.w700),
+                    ] else ...[
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '✓ ${ctrl.pendingGoogleEmail}',
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: AppTheme.ecoGreen,
+                              ),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: _loading
+                                ? null
+                                : () {
+                                    _phoneCtrl.clear();
+                                    _nameCtrl.clear();
+                                    _prefilledName = false;
+                                    ctrl.switchGoogleAccount();
+                                  },
+                            child: const Text('Switch'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        ctrl.isHindi ? 'पूरा नाम' : 'Full Name',
+                        style: const TextStyle(fontWeight: FontWeight.w700),
                       ),
                       const SizedBox(height: 6),
                       TextField(
-                        controller: _otpCtrl,
-                        keyboardType: TextInputType.number,
-                        maxLength: 6,
+                        controller: _nameCtrl,
                         decoration: const InputDecoration(
-                          hintText: '6-digit OTP',
-                          counterText: '',
+                          hintText: 'Enter your name',
                         ),
                       ),
                       const SizedBox(height: 12),
+                      Text(
+                        ctrl.isHindi
+                            ? '10-अंकों का मोबाइल नंबर'
+                            : '10-digit Mobile Number',
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      const SizedBox(height: 6),
+                      TextField(
+                        controller: _phoneCtrl,
+                        keyboardType: TextInputType.phone,
+                        maxLength: 10,
+                        decoration: const InputDecoration(
+                          prefixText: '+91 ',
+                          hintText: '9876543210',
+                          counterText: '',
+                        ),
+                      ),
+                      const SizedBox(height: 14),
                       SizedBox(
                         width: double.infinity,
                         child: ElevatedButton(
-                          onPressed: _loading ? null : _verify,
+                          onPressed: _loading ? null : _completeGooglePhone,
                           child: Text(
-                              _loading ? 'Verifying...' : 'Verify & Continue'),
-                        ),
-                      ),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          if (ctrl.resendSeconds > 0)
-                            Text('Resend in ${ctrl.resendSeconds}s',
-                                style: const TextStyle(
-                                    fontSize: 12, color: AppTheme.mutedText))
-                          else
-                            TextButton(
-                              onPressed: _loading
-                                  ? null
-                                  : () => _send(ctrl.otpChannel),
-                              child: const Text('Resend OTP'),
-                            ),
-                          if (ctrl.resendSeconds == 0)
-                            TextButton(
-                              onPressed: _loading
-                                  ? null
-                                  : () => _send('sms'),
-                              child: const Text('Send Again via SMS'),
-                            ),
-                        ],
-                      ),
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: TextButton(
-                          onPressed: () {
-                            _otpCtrl.clear();
-                            setState(() {
-                              _otpSent = false;
-                              _error = null;
-                            });
-                          },
-                          child: const Text('Change Mobile Number'),
+                            _loading
+                                ? 'Saving...'
+                                : (ctrl.isHindi
+                                    ? 'सेव करें और आगे बढ़ें'
+                                    : 'Save & Continue'),
+                          ),
                         ),
                       ),
                     ],
-                    if (_error != null) ...[
+                    if (_error != null || ctrl.googleAuthError != null) ...[
                       const SizedBox(height: 8),
-                      Text(_error!,
-                          style: const TextStyle(
-                              color: AppTheme.dangerRed, fontSize: 12)),
+                      Text(
+                        _error ?? ctrl.googleAuthError ?? '',
+                        style: const TextStyle(
+                          color: AppTheme.dangerRed,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 12,
+                        ),
+                      ),
                     ],
                   ],
                 ),
@@ -372,4 +419,56 @@ class _CaptainLoginScreenState extends State<CaptainLoginScreen> {
       ),
     );
   }
+}
+
+class _CaptainGoogleGIcon extends StatelessWidget {
+  final double size;
+  const _CaptainGoogleGIcon({this.size = 20});
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      size: Size.square(size),
+      painter: _CaptainGoogleGPainter(),
+    );
+  }
+}
+
+class _CaptainGoogleGPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = size.width;
+    final stroke = s * 0.2;
+    final rect = Rect.fromLTWH(
+        stroke / 2, stroke / 2, s - stroke, s - stroke);
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = stroke
+      ..strokeCap = StrokeCap.butt;
+
+    paint.color = const Color(0xFFEA4335);
+    canvas.drawArc(rect, -2.55, 1.85, false, paint);
+
+    paint.color = const Color(0xFFFBBC05);
+    canvas.drawArc(rect, 2.35, 1.38, false, paint);
+
+    paint.color = const Color(0xFF34A853);
+    canvas.drawArc(rect, 0.72, 1.63, false, paint);
+
+    paint.color = const Color(0xFF4285F4);
+    canvas.drawArc(rect, -0.1, 0.85, false, paint);
+
+    final barPaint = Paint()
+      ..color = const Color(0xFF4285F4)
+      ..strokeWidth = stroke
+      ..strokeCap = StrokeCap.butt;
+    canvas.drawLine(
+      Offset(s * 0.5, s * 0.5),
+      Offset(s - stroke / 2, s * 0.5),
+      barPaint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
