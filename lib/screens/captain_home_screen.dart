@@ -359,6 +359,52 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen> {
           ),
 
         // Orders Target Progress Banner (Screenshot #1: Best Performance 18/20 style)
+        if (ctrl.walletBalance < 0)
+          Container(
+            width: double.infinity,
+            margin: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: ctrl.isCreditLimitExceeded
+                  ? AppTheme.dangerRed.withAlpha(24)
+                  : AppTheme.primaryYellow.withAlpha(45),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: ctrl.isCreditLimitExceeded
+                    ? AppTheme.dangerRed
+                    : AppTheme.primaryYellowDark,
+              ),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  ctrl.isCreditLimitExceeded
+                      ? Icons.block
+                      : Icons.account_balance_wallet_outlined,
+                  size: 18,
+                  color: ctrl.isCreditLimitExceeded
+                      ? AppTheme.dangerRed
+                      : AppTheme.charcoal,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    ctrl.isCreditLimitExceeded
+                        ? 'Credit limit exceeded (Wallet: ₹${ctrl.walletBalance}, Limit: -₹${ctrl.creditLimit}). Recharge via Wallet tab to go ON DUTY.'
+                        : 'Pending Cash Commission: ₹${ctrl.walletBalance.abs()} • Credit limit: -₹${ctrl.creditLimit} (Remaining ₹${(ctrl.creditLimit + ctrl.walletBalance).clamp(0, ctrl.creditLimit)}).',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      color: ctrl.isCreditLimitExceeded
+                          ? AppTheme.dangerRed
+                          : AppTheme.charcoal,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+
         GestureDetector(
           onTap: () => _openStreakAndControlsSheet(context, ctrl),
           child: Container(
@@ -924,14 +970,25 @@ class _ActiveTripPanel extends StatelessWidget {
                       backgroundColor: AppTheme.ecoGreen,
                       foregroundColor: Colors.white,
                     ),
-                    onPressed: () {
-                      if (ctrl.isNearDropPoint(trip)) {
-                        ctrl.completeActiveTrip();
-                      } else {
-                        _askSmartDropPinDialog(context);
-                      }
-                    },
-                    child: const Text('Complete Ride'),
+                    onPressed: ctrl.completingTrip
+                        ? null
+                        : () {
+                            if (ctrl.isNearDropPoint(trip)) {
+                              ctrl.completeActiveTrip();
+                            } else {
+                              _askSmartDropPinDialog(context);
+                            }
+                          },
+                    child: ctrl.completingTrip
+                        ? const SizedBox(
+                            height: 18,
+                            width: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Text('Complete Ride'),
                   ),
                 ),
             ],
@@ -976,8 +1033,10 @@ class _ActiveTripPanel extends StatelessWidget {
   void _askOtpDialog(BuildContext context) {
     final otpCtrl = TextEditingController();
     String? err;
+    bool submitting = false;
     showDialog(
       context: context,
+      barrierDismissible: false,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModal) => AlertDialog(
           title: const Text('Enter 4-digit Passenger OTP'),
@@ -985,6 +1044,8 @@ class _ActiveTripPanel extends StatelessWidget {
             controller: otpCtrl,
             keyboardType: TextInputType.number,
             maxLength: 4,
+            autofocus: true,
+            enabled: !submitting,
             decoration: InputDecoration(
               labelText: 'Ride OTP',
               errorText: err,
@@ -992,20 +1053,44 @@ class _ActiveTripPanel extends StatelessWidget {
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.pop(ctx),
+              onPressed: submitting ? null : () => Navigator.of(ctx).pop(),
               child: const Text('Cancel'),
             ),
             ElevatedButton(
-              onPressed: () async {
-                final ok = await ctrl.verifyOtpAndStart(
-                    trip['id'].toString(), otpCtrl.text);
-                if (ok && ctx.mounted) {
-                  Navigator.pop(ctx);
-                } else {
-                  setModal(() => err = 'Incorrect OTP.');
-                }
-              },
-              child: const Text('Start Ride'),
+              onPressed: submitting
+                  ? null
+                  : () async {
+                      final entered = otpCtrl.text.trim();
+                      if (entered.length != 4) {
+                        setModal(() => err = 'Enter the 4-digit OTP.');
+                        return;
+                      }
+                      setModal(() {
+                        submitting = true;
+                        err = null;
+                      });
+                      FocusManager.instance.primaryFocus?.unfocus();
+                      final ok = await ctrl.verifyOtpAndStart(
+                        trip['id'].toString(),
+                        entered,
+                      );
+                      if (!ctx.mounted) return;
+                      if (ok) {
+                        Navigator.of(ctx).pop();
+                      } else {
+                        setModal(() {
+                          submitting = false;
+                          err = 'Incorrect OTP.';
+                        });
+                      }
+                    },
+              child: submitting
+                  ? const SizedBox(
+                      height: 16,
+                      width: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Text('Start Ride'),
             ),
           ],
         ),
@@ -1016,8 +1101,10 @@ class _ActiveTripPanel extends StatelessWidget {
   void _askSmartDropPinDialog(BuildContext context) {
     final pinCtrl = TextEditingController();
     String? err;
+    bool submitting = false;
     showDialog(
       context: context,
+      barrierDismissible: false,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModal) => AlertDialog(
           title: const Text('Drop PIN Verification'),
@@ -1033,6 +1120,8 @@ class _ActiveTripPanel extends StatelessWidget {
                 controller: pinCtrl,
                 keyboardType: TextInputType.number,
                 maxLength: 4,
+                autofocus: true,
+                enabled: !submitting,
                 decoration: InputDecoration(
                   labelText: '4-digit Smart Drop PIN',
                   errorText: err,
@@ -1042,19 +1131,41 @@ class _ActiveTripPanel extends StatelessWidget {
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.pop(ctx),
+              onPressed: submitting ? null : () => Navigator.of(ctx).pop(),
               child: const Text('Cancel'),
             ),
             ElevatedButton(
-              onPressed: () async {
-                final resErr = await ctrl.completeWithDropPin(pinCtrl.text);
-                if (resErr == null && ctx.mounted) {
-                  Navigator.pop(ctx);
-                } else {
-                  setModal(() => err = resErr ?? 'Invalid Drop PIN');
-                }
-              },
-              child: const Text('Verify & Complete'),
+              onPressed: submitting
+                  ? null
+                  : () async {
+                      final entered = pinCtrl.text.trim();
+                      if (entered.length != 4) {
+                        setModal(() => err = 'Enter the 4-digit Drop PIN.');
+                        return;
+                      }
+                      setModal(() {
+                        submitting = true;
+                        err = null;
+                      });
+                      FocusManager.instance.primaryFocus?.unfocus();
+                      final resErr = await ctrl.completeWithDropPin(entered);
+                      if (!ctx.mounted) return;
+                      if (resErr == null) {
+                        Navigator.of(ctx).pop();
+                      } else {
+                        setModal(() {
+                          submitting = false;
+                          err = resErr;
+                        });
+                      }
+                    },
+              child: submitting
+                  ? const SizedBox(
+                      height: 16,
+                      width: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Text('Verify & Complete'),
             ),
           ],
         ),

@@ -110,7 +110,9 @@ class CaptainController extends ChangeNotifier {
   double _perKmRate = 12;
   int _commissionPercent = 12;
   int _dailyPassPrice = 29;
-  int _minWalletReserve = 100;
+  int _minWalletReserve = 0;
+  int _creditLimit = 200;
+  bool _completingTrip = false;
   int _referralBonusAmount = 100;
   int _referralRequiredRides = 2;
   String _latestVersion = AppConfig.appVersionName;
@@ -145,6 +147,7 @@ class CaptainController extends ChangeNotifier {
   List<Map<String, dynamic>> _topupRequests = [];
   List<Map<String, dynamic>> _incentiveTxns = [];
   List<Map<String, dynamic>> _demandZones = [];
+  List<Map<String, dynamic>> _walletLedger = [];
 
   CaptainController() {
     _bootstrap();
@@ -191,7 +194,12 @@ class CaptainController extends ChangeNotifier {
   int get totalEarnings => (_captain?['total_earnings'] as num? ?? 0).toInt();
   int get walletBalance => (_captain?['prepaid_wallet'] as num? ?? 0).toInt();
   int get minWalletReserve => _minWalletReserve;
+  int get creditLimit => _creditLimit;
+  bool get isCreditLimitExceeded =>
+      walletBalance < -_creditLimit && !_hasActiveDailyPass();
+  bool get completingTrip => _completingTrip;
   int get maxWithdrawable => math.max(0, walletBalance - _minWalletReserve);
+  List<Map<String, dynamic>> get walletLedger => _walletLedger;
   int get referralBonusAmount => _referralBonusAmount;
   int get referralRequiredRides => _referralRequiredRides;
   String get latestVersion => _latestVersion;
@@ -882,7 +890,9 @@ class CaptainController extends ChangeNotifier {
     if (settings != null) {
       _companyUpiId = (settings['company_upi_id'] ?? '').toString();
       _minWalletReserve =
-          (settings['min_captain_wallet'] as num? ?? 100).toInt();
+          (settings['min_captain_wallet'] as num? ?? 0).toInt();
+      _creditLimit =
+          (settings['captain_credit_limit'] as num? ?? 200).toInt();
       _referralBonusAmount =
           (settings['captain_referral_bonus'] as num? ?? 100).toInt();
       _referralRequiredRides =
@@ -1277,6 +1287,15 @@ class CaptainController extends ChangeNotifier {
           .order('created_at', ascending: false)
           .limit(20);
       _incentiveTxns = List<Map<String, dynamic>>.from(inc as List);
+      try {
+        final ledger = await _db
+            .from('captain_wallet_transactions')
+            .select()
+            .eq('captain_id', capId)
+            .order('created_at', ascending: false)
+            .limit(80);
+        _walletLedger = List<Map<String, dynamic>>.from(ledger as List);
+      } catch (_) {}
 
       final popPlaces = await _db
           .from('local_places')
@@ -1307,7 +1326,7 @@ class CaptainController extends ChangeNotifier {
     return null;
   }
 
-  /// Toggles ON DUTY (free) <-> OFFLINE. Enforces ₹100 minimum maintenance balance unless Daily Pass active.
+  /// Toggles ON DUTY (free) <-> OFFLINE. Allows duty from ₹0 down to -creditLimit unless Daily Pass active.
   Future<String?> toggleDuty(bool goOnline) async {
     if (_captain == null) return 'Complete your profile verification first.';
     if (!isApproved) return 'Your profile verification is pending approval.';
@@ -1315,8 +1334,8 @@ class CaptainController extends ChangeNotifier {
 
     if (goOnline) {
       final wallet = (_captain!['prepaid_wallet'] as num? ?? 0).toInt();
-      if (wallet < _minWalletReserve && !_hasActiveDailyPass()) {
-        return 'Minimum ₹$_minWalletReserve wallet balance required for commission maintenance (Current: ₹$wallet). Recharge via UPI or activate Daily Pass.';
+      if (wallet < -_creditLimit && !_hasActiveDailyPass()) {
+        return 'Credit limit exceeded (Wallet: ₹$wallet, Limit: -₹$_creditLimit). Recharge via UPI or activate Daily Pass to go ON DUTY.';
       }
     }
 
@@ -1382,11 +1401,20 @@ class CaptainController extends ChangeNotifier {
     _trackedRideId = rideId;
     _trackedRideKm = 0;
     _lastTrackedPoint = _currentLocation;
+    final nowIso = DateTime.now().toIso8601String();
     await _db.from('rides').update({
       'status': 'started',
-      'pickup_verified_at': DateTime.now().toIso8601String(),
+      'pickup_verified_at': nowIso,
     }).eq('id', rideId);
-    await refreshCaptainState();
+    if (_activeTrip != null) {
+      _activeTrip = {
+        ..._activeTrip!,
+        'status': 'started',
+        'pickup_verified_at': nowIso,
+      };
+    }
+    notifyListeners();
+    unawaited(refreshCaptainState());
     return true;
   }
 
@@ -1401,6 +1429,7 @@ class CaptainController extends ChangeNotifier {
 
   Future<String?> completeWithDropPin(String enteredPin) async {
     if (_activeTrip == null) return 'No active trip.';
+    if (_completingTrip) return 'Completing ride, please wait...';
     final expected = (_activeTrip!['drop_otp'] ?? '').toString().trim();
     if (expected.isNotEmpty && enteredPin.trim() != expected) {
       return 'Incorrect Smart Drop PIN from Passenger app.';
@@ -1410,60 +1439,78 @@ class CaptainController extends ChangeNotifier {
   }
 
   Future<void> completeActiveTrip() async {
-    if (_activeTrip == null || _captain == null) return;
-    final ride = _activeTrip!;
-    final bookedKm = (ride['distance_km'] as num? ?? 0).toDouble();
-    final pickupPoint = LatLng(
-      (ride['pickup_lat'] as num).toDouble(),
-      (ride['pickup_lng'] as num).toDouble(),
-    );
-    final pickupToEndKm = OsmService.haversineKm(pickupPoint, _currentLocation);
-    final rawActualKm =
-        math.max(_trackedRideKm > 0 ? _trackedRideKm : bookedKm, pickupToEndKm);
-    final actualKm = double.parse(rawActualKm.toStringAsFixed(2));
-    final overKm = actualKm > (bookedKm + 0.25)
-        ? double.parse((actualKm - bookedKm).toStringAsFixed(2))
-        : 0.0;
-    final extraKmFare = overKm > 0 ? (overKm * _perKmRate).round() : 0;
+    if (_activeTrip == null || _captain == null || _completingTrip) return;
+    _completingTrip = true;
+    notifyListeners();
+    try {
+      final ride = _activeTrip!;
+      final bookedKm = (ride['distance_km'] as num? ?? 0).toDouble();
+      final pickupPoint = LatLng(
+        (ride['pickup_lat'] as num).toDouble(),
+        (ride['pickup_lng'] as num).toDouble(),
+      );
+      final pickupToEndKm = OsmService.haversineKm(pickupPoint, _currentLocation);
+      final rawActualKm =
+          math.max(_trackedRideKm > 0 ? _trackedRideKm : bookedKm, pickupToEndKm);
+      final actualKm = double.parse(rawActualKm.toStringAsFixed(2));
+      final overKm = actualKm > (bookedKm + 0.25)
+          ? double.parse((actualKm - bookedKm).toStringAsFixed(2))
+          : 0.0;
+      final extraKmFare = overKm > 0 ? (overKm * _perKmRate).round() : 0;
 
-    final baseFinalFare = (ride['final_fare'] as num).toInt();
-    final updatedFinalFare = baseFinalFare + extraKmFare;
-    final updatedCommission = extraKmFare > 0
-        ? ((updatedFinalFare * _commissionPercent) / 100).round()
-        : (ride['commission_amount'] as num? ?? 0).toInt();
+      final baseFinalFare = (ride['final_fare'] as num).toInt();
+      final updatedFinalFare = baseFinalFare + extraKmFare;
+      final updatedCommission = extraKmFare > 0
+          ? ((updatedFinalFare * _commissionPercent) / 100).round()
+          : (ride['commission_amount'] as num? ?? 0).toInt();
 
-    // Online payment through Company UPI / Passenger Wallet credits Captain Withdrawable Wallet.
-    // Cash rides add ONLY to Total Earnings & deduct Commission from Captain Wallet.
-    final payMethod = (ride['payment_method'] ?? 'cash').toString();
-    final collectedToCompany =
-        payMethod == 'wallet' || (payMethod == 'upi' && _companyUpiId.trim().isNotEmpty);
+      // Online payment through Company UPI / Passenger Wallet credits Captain Withdrawable Wallet.
+      // Cash rides add ONLY to Total Earnings & deduct Commission from Captain Wallet.
+      final payMethod = (ride['payment_method'] ?? 'cash').toString();
+      final collectedToCompany =
+          payMethod == 'wallet' || (payMethod == 'upi' && _companyUpiId.trim().isNotEmpty);
 
-    final deltaRes = await _db.rpc('complete_ride_and_settle_atomic', params: {
-      'p_ride_id': ride['id'],
-      'p_captain_id': _captain!['id'],
-      'p_actual_km': actualKm,
-      'p_extra_km_fare': extraKmFare,
-      'p_final_fare': updatedFinalFare,
-      'p_commission': updatedCommission,
-      'p_collected_to_company': collectedToCompany,
-    });
+      final deltaRes = await _db.rpc('complete_ride_and_settle_atomic', params: {
+        'p_ride_id': ride['id'],
+        'p_captain_id': _captain!['id'],
+        'p_actual_km': actualKm,
+        'p_extra_km_fare': extraKmFare,
+        'p_final_fare': updatedFinalFare,
+        'p_commission': updatedCommission,
+        'p_collected_to_company': collectedToCompany,
+      });
 
-    _awaitingPaymentTrip = {
-      ...ride,
-      'actual_distance_km': actualKm,
-      'extra_km_fare': extraKmFare,
-      'final_fare': updatedFinalFare,
-      'commission_amount': updatedCommission,
-      'collected_to_company': collectedToCompany,
-      'captain_wallet_delta': (deltaRes as num? ?? 0).toInt(),
-      'over_km': overKm,
-      'payment_status': (payMethod == 'cash' || payMethod == 'wallet') ? 'paid' : 'pending',
-    };
-    _trackedRideId = '';
-    _trackedRideKm = 0;
-    _lastTrackedPoint = null;
+      final delta = (deltaRes as num? ?? 0).toInt();
+      final nextWallet = walletBalance + delta;
+      final nextDuty =
+          (nextWallet < -_creditLimit && !_hasActiveDailyPass()) ? 'offline' : 'free';
 
-    await refreshCaptainState();
+      _awaitingPaymentTrip = {
+        ...ride,
+        'actual_distance_km': actualKm,
+        'extra_km_fare': extraKmFare,
+        'final_fare': updatedFinalFare,
+        'commission_amount': updatedCommission,
+        'collected_to_company': collectedToCompany,
+        'captain_wallet_delta': delta,
+        'over_km': overKm,
+        'payment_status': (payMethod == 'cash' || payMethod == 'wallet') ? 'paid' : 'pending',
+      };
+      _activeTrip = null;
+      _captain = {
+        ..._captain!,
+        'prepaid_wallet': nextWallet,
+        'duty_status': nextDuty,
+      };
+      _trackedRideId = '';
+      _trackedRideKm = 0;
+      _lastTrackedPoint = null;
+      notifyListeners();
+      unawaited(refreshCaptainState());
+    } finally {
+      _completingTrip = false;
+      notifyListeners();
+    }
   }
 
   Future<String?> confirmPaymentAndCloseQr() async {
@@ -1716,18 +1763,23 @@ class CaptainController extends ChangeNotifier {
 
   Future<String?> activateDailyPass() async {
     if (_captain == null) return 'Captain missing.';
-    if (_hasActiveDailyPass()) return 'Daily Pass is already active!';
-    final wallet = (_captain!['prepaid_wallet'] as num? ?? 0).toInt();
-    if (wallet < _dailyPassPrice) {
-      return 'Insufficient wallet balance (₹$wallet). Recharge ₹$_dailyPassPrice via UPI first.';
+    try {
+      final res = await _db.rpc('activate_captain_daily_pass_atomic', params: {
+        'p_captain_id': _captain!['id'],
+        'p_price': _dailyPassPrice,
+      });
+      final msg = res?.toString() ?? '';
+      if (msg == 'OK') {
+        await refreshCaptainState();
+        return null;
+      }
+      return msg.isNotEmpty ? msg : 'Could not activate Daily Pass.';
+    } catch (e) {
+      return friendlyErrorMessage(
+        e,
+        fallback: 'Could not activate Daily Pass. Please try again.',
+      );
     }
-    final expiry = DateTime.now().add(const Duration(hours: 24));
-    await _db.from('captains').update({
-      'prepaid_wallet': wallet - _dailyPassPrice,
-      'daily_pass_expiry': expiry.toIso8601String(),
-    }).eq('id', _captain!['id']);
-    await refreshCaptainState();
-    return null;
   }
 
   Future<void> sendQuickChat(String text) async {

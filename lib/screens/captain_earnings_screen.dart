@@ -25,6 +25,8 @@ class _CaptainEarningsScreenState extends State<CaptainEarningsScreen> {
   bool _txPendingOnly = false;
   String _txKindFilter = 'all'; // all | order | payout | incentive
   bool _showAllWithdrawals = false;
+  String _ledgerFilter = 'all'; // all | debit | credit
+  bool _showAllLedger = false;
   bool _verifyingRecharge = false;
 
   @override
@@ -805,8 +807,8 @@ class _CaptainEarningsScreenState extends State<CaptainEarningsScreen> {
                       ),
                       const Spacer(),
                       Text(
-                        'Min Maintenance: ₹${ctrl.minWalletReserve}',
-                        style: const TextStyle(color: Colors.white70, fontSize: 11),
+                        'Credit Limit: -₹${ctrl.creditLimit}',
+                        style: const TextStyle(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.w700),
                       ),
                     ],
                   ),
@@ -815,17 +817,27 @@ class _CaptainEarningsScreenState extends State<CaptainEarningsScreen> {
                       style: TextStyle(color: Colors.white70, fontSize: 13, fontWeight: FontWeight.w700)),
                   const SizedBox(height: 4),
                   Text(
-                    '₹$wallet',
-                    style: const TextStyle(
-                      color: AppTheme.primaryYellow,
+                    wallet < 0 ? '-₹${wallet.abs()}' : '₹$wallet',
+                    style: TextStyle(
+                      color: ctrl.isCreditLimitExceeded
+                          ? const Color(0xFFF87171)
+                          : (wallet < 0 ? const Color(0xFFFBBF24) : AppTheme.primaryYellow),
                       fontSize: 30,
                       fontWeight: FontWeight.w900,
                     ),
                   ),
                   Text(
-                    'Withdrawable: ₹${ctrl.maxWithdrawable} (₹${ctrl.minWalletReserve} locked for cash-ride commission)',
-                    style: const TextStyle(
-                        color: Color(0xFF4ADE80),
+                    wallet < 0
+                        ? (ctrl.isCreditLimitExceeded
+                            ? 'Credit limit exceeded! Recharge ₹${(-ctrl.creditLimit - wallet)} to go ON DUTY.'
+                            : 'Pending Commission • Remaining credit ₹${(ctrl.creditLimit + wallet).clamp(0, ctrl.creditLimit)} of ₹${ctrl.creditLimit}')
+                        : (ctrl.minWalletReserve > 0
+                            ? 'Withdrawable: ₹${ctrl.maxWithdrawable} (₹${ctrl.minWalletReserve} withdrawal reserve)'
+                            : 'Withdrawable: ₹${ctrl.maxWithdrawable} • ON DUTY allowed from ₹0'),
+                    style: TextStyle(
+                        color: ctrl.isCreditLimitExceeded
+                            ? const Color(0xFFF87171)
+                            : const Color(0xFF4ADE80),
                         fontSize: 11,
                         fontWeight: FontWeight.w700),
                   ),
@@ -1168,6 +1180,160 @@ class _CaptainEarningsScreenState extends State<CaptainEarningsScreen> {
                     ),
                   ),
                 ),
+            const SizedBox(height: 14),
+            // Transparent Wallet & Commission Deduction Ledger
+            Row(
+              children: [
+                const Icon(Icons.receipt_long, size: 18, color: AppTheme.primaryYellowDark),
+                const SizedBox(width: 6),
+                const Text(
+                  'Wallet & Commission History',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900),
+                ),
+                const Spacer(),
+                Text(
+                  '${ctrl.walletLedger.length} entries',
+                  style: const TextStyle(fontSize: 11, color: AppTheme.mutedText, fontWeight: FontWeight.w700),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              children: [
+                for (final opt in [
+                  {'k': 'all', 'label': 'All'},
+                  {'k': 'debit', 'label': 'Deductions'},
+                  {'k': 'credit', 'label': 'Credits'},
+                ])
+                  ChoiceChip(
+                    label: Text(opt['label']!),
+                    selected: _ledgerFilter == opt['k'],
+                    selectedColor: AppTheme.primaryYellow,
+                    onSelected: (_) => setState(() => _ledgerFilter = opt['k']!),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            () {
+              final filtered = ctrl.walletLedger.where((row) {
+                if (_ledgerFilter == 'all') return true;
+                return (row['tx_type'] ?? '').toString() == _ledgerFilter;
+              }).toList();
+              if (filtered.isEmpty) {
+                return const Card(
+                  child: Padding(
+                    padding: EdgeInsets.all(14),
+                    child: Text(
+                      'No wallet deductions or credits recorded yet. Completed rides, commissions, Daily Passes, recharges, and payouts will appear here with exact reasons.',
+                      style: TextStyle(fontSize: 12, color: AppTheme.mutedText),
+                    ),
+                  ),
+                );
+              }
+              final visible = _showAllLedger ? filtered : filtered.take(10).toList();
+              return Column(
+                children: [
+                  for (final row in visible) ...[
+                    () {
+                      final txType = (row['tx_type'] ?? 'debit').toString();
+                      final amt = (row['amount'] as num? ?? 0).toInt();
+                      final balAfter = (row['balance_after'] as num? ?? 0).toInt();
+                      final isCredit = txType == 'credit';
+                      final isZero = amt == 0;
+                      final amountText = isZero
+                          ? '₹0 (Pass)'
+                          : '${isCredit ? '+' : '-'}₹$amt';
+                      final amountColor = isZero
+                          ? AppTheme.mutedText
+                          : (isCredit ? AppTheme.ecoGreen : AppTheme.dangerRed);
+                      return Card(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.all(7),
+                                decoration: BoxDecoration(
+                                  color: amountColor.withAlpha(24),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Icon(
+                                  isZero
+                                      ? Icons.verified_outlined
+                                      : (isCredit ? Icons.arrow_downward : Icons.arrow_upward),
+                                  size: 16,
+                                  color: amountColor,
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      (row['title'] ?? 'Wallet Entry').toString(),
+                                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      (row['reason'] ?? '').toString(),
+                                      style: const TextStyle(fontSize: 11.5, color: AppTheme.mutedText, height: 1.3),
+                                    ),
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      _fmtFullDateTime(row['created_at']?.toString()),
+                                      style: const TextStyle(fontSize: 10.5, color: AppTheme.mutedText),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                                  Text(
+                                    amountText,
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w900,
+                                      fontSize: 13.5,
+                                      color: amountColor,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    'Bal: ${balAfter < 0 ? '-₹${balAfter.abs()}' : '₹$balAfter'}',
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppTheme.mutedText,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    }(),
+                  ],
+                  if (filtered.length > 10)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton(
+                        onPressed: () => setState(() => _showAllLedger = !_showAllLedger),
+                        child: Text(
+                          _showAllLedger
+                              ? 'Show Less'
+                              : 'Show All (${filtered.length} entries)',
+                        ),
+                      ),
+                    ),
+                ],
+              );
+            }(),
             const SizedBox(height: 12),
             Card(
               child: ListTile(
