@@ -368,53 +368,108 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen>
     if (!context.mounted) return;
     showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
       builder: (ctx) => Padding(
         padding: const EdgeInsets.all(20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Captain Performance & Smart Controls',
-              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
-            ),
-            const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: const Color(0xFF16A34A),
-                borderRadius: BorderRadius.circular(14),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Captain Performance & Active Quests',
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Streak Target: ${ctrl.streakRidesCount}/${ctrl.streakTarget} Completed Orders',
-                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 15),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    ctrl.hasZeroCommissionStreakPass
-                        ? '0% Commission Streak Reward is ACTIVE right now!'
-                        : 'Complete ${ctrl.streakTarget} rides to unlock a FREE 24h 0% Commission Pass!',
-                    style: const TextStyle(color: Colors.white70, fontSize: 12),
-                  ),
-                  const SizedBox(height: 8),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(8),
-                    child: LinearProgressIndicator(
-                      value: (ctrl.streakRidesCount / (ctrl.streakTarget > 0 ? ctrl.streakTarget : 10)).clamp(0.0, 1.0),
-                      minHeight: 8,
-                      backgroundColor: Colors.white24,
-                      color: AppTheme.primaryYellow,
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF16A34A),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Streak Target: ${ctrl.streakRidesCount}/${ctrl.streakTarget} Completed Orders',
+                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 15),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      ctrl.hasZeroCommissionStreakPass
+                          ? '0% Commission Streak Reward is ACTIVE right now!'
+                          : 'Complete ${ctrl.streakTarget} rides to unlock a FREE 24h 0% Commission Pass!',
+                      style: const TextStyle(color: Colors.white70, fontSize: 12),
+                    ),
+                    const SizedBox(height: 8),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: LinearProgressIndicator(
+                        value: (ctrl.streakRidesCount / (ctrl.streakTarget > 0 ? ctrl.streakTarget : 10)).clamp(0.0, 1.0),
+                        minHeight: 8,
+                        backgroundColor: Colors.white24,
+                        color: AppTheme.primaryYellow,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (ctrl.activeCampaigns.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                const Text(
+                  'Live Cash Bonus Quests & Peak Hours',
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w900),
+                ),
+                const SizedBox(height: 6),
+                for (final camp in ctrl.activeCampaigns)
+                  Container(
+                    width: double.infinity,
+                    margin: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFEFCE8),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFFDE047)),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.emoji_events, color: Color(0xFFCA8A04), size: 22),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                (camp['title'] ?? 'Bonus Quest').toString(),
+                                style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13.5, color: Colors.black87),
+                              ),
+                              Text(
+                                camp['campaign_type'] == 'daily_quest'
+                                    ? 'Today: ${ctrl.todayCompletedRides}/${camp['target_rides'] ?? 5} rides • Auto-credited to wallet'
+                                    : 'Peak Hour: ${camp['start_hour']}:00 - ${camp['end_hour']}:00 (+₹${camp['bonus_amount']} per ride)',
+                                style: const TextStyle(fontSize: 11.5, color: Colors.black54),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF16A34A),
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                          child: Text(
+                            '+₹${camp['bonus_amount'] ?? 0}',
+                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 12),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                ],
-              ),
-            ),
+              ],
             const SizedBox(height: 10),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
@@ -440,6 +495,7 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen>
               },
             ),
           ],
+          ),
         ),
       ),
     );
@@ -746,6 +802,28 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen>
                     }
                   },
                   child: const Text('Enable'),
+                ),
+              ],
+            ),
+          ),
+        if (ctrl.isSuspended)
+          Container(
+            width: double.infinity,
+            color: const Color(0xFFFEE2E2),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            child: Row(
+              children: [
+                const Icon(Icons.gpp_bad, size: 18, color: AppTheme.dangerRed),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Cooldown Active (Strikes: ${ctrl.strikeCount}) • ${ctrl.blockReason.isNotEmpty ? ctrl.blockReason : 'Duty paused by Admin'}',
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      color: AppTheme.dangerRed,
+                    ),
+                  ),
                 ),
               ],
             ),

@@ -143,6 +143,9 @@ class CaptainController extends ChangeNotifier {
   bool _showHighDemandAreas = true;
   bool _acceptingRide = false;
   final Map<String, DateTime> _offerSeenAt = {};
+  int _waitingFreeMinutes = 3;
+  int _waitingChargePerMin = 2;
+  List<Map<String, dynamic>> _activeCampaigns = [];
 
   LatLng _currentLocation = const LatLng(26.4650, 79.5150);
   List<Map<String, dynamic>> _pendingRides = [];
@@ -275,6 +278,17 @@ class CaptainController extends ChangeNotifier {
     return sum;
   }
   List<Map<String, dynamic>> get incentiveTxns => _incentiveTxns;
+  List<Map<String, dynamic>> get activeCampaigns => _activeCampaigns;
+  int get waitingFreeMinutes => _waitingFreeMinutes;
+  int get waitingChargePerMin => _waitingChargePerMin;
+  DateTime? get blockedUntil {
+    final raw = _captain?['blocked_until'];
+    return raw != null ? DateTime.tryParse(raw.toString()) : null;
+  }
+  bool get isSuspended =>
+      blockedUntil != null && blockedUntil!.isAfter(DateTime.now());
+  String get blockReason => (_captain?['block_reason'] ?? '').toString();
+  int get strikeCount => (_captain?['strike_count'] as num? ?? 0).toInt();
   List<Map<String, dynamic>> get demandZones => _demandZones;
   int get streakRidesCount => (_captain?['streak_rides_count'] as num? ?? 0).toInt();
   int get streakTarget => (_captain?['streak_target'] as num? ?? 10).toInt();
@@ -1002,6 +1016,10 @@ class CaptainController extends ChangeNotifier {
           (settings['max_surge_multiplier'] as num? ?? 1.5).toDouble();
       _mapplsEnabled = settings['mappls_enabled'] == true;
       _aiAssistantEnabled = settings['ai_assistant_enabled'] != false;
+      _waitingFreeMinutes =
+          (settings['waiting_free_minutes'] as num? ?? 3).toInt();
+      _waitingChargePerMin =
+          (settings['waiting_charge_per_min'] as num? ?? 2).toInt();
     }
 
     try {
@@ -1410,6 +1428,20 @@ class CaptainController extends ChangeNotifier {
           .limit(20);
       _incentiveTxns = List<Map<String, dynamic>>.from(inc as List);
       try {
+        final vCat = (_captain?['vehicle_category'] ?? 'bike').toString();
+        final campRows = await _db
+            .from('incentive_campaigns')
+            .select()
+            .eq('is_active', true)
+            .order('created_at', ascending: false);
+        _activeCampaigns = List<Map<String, dynamic>>.from(campRows as List)
+            .where((c) {
+              final vc = (c['vehicle_category'] ?? 'all').toString();
+              return vc == 'all' || vc == vCat;
+            })
+            .toList();
+      } catch (_) {}
+      try {
         final ledger = await _db
             .from('captain_wallet_transactions')
             .select()
@@ -1537,6 +1569,12 @@ class CaptainController extends ChangeNotifier {
     if (_activeTrip != null) return 'Finish your active trip before going offline.';
 
     if (goOnline) {
+      if (isSuspended) {
+        final untilLocal = blockedUntil!.toLocal();
+        final hh = untilLocal.hour.toString().padLeft(2, '0');
+        final mm = untilLocal.minute.toString().padLeft(2, '0');
+        return 'Account on temporary cooldown until ${untilLocal.day}/${untilLocal.month} $hh:$mm. ${blockReason.isNotEmpty ? blockReason : 'Contact Office Support.'}';
+      }
       await _refreshCurrentGeoDetails(force: _currentGeoDetails.isEmpty);
       final banMsg = checkLocationRestriction(
         _currentLocation.latitude,
@@ -1615,7 +1653,10 @@ class CaptainController extends ChangeNotifier {
   }
 
   Future<void> markArriving(String rideId) async {
-    await _db.from('rides').update({'status': 'arriving'}).eq('id', rideId);
+    await _db.from('rides').update({
+      'status': 'arriving',
+      'captain_arrived_at': DateTime.now().toIso8601String(),
+    }).eq('id', rideId);
     await refreshCaptainState();
   }
 
@@ -1684,9 +1725,25 @@ class CaptainController extends ChangeNotifier {
           : 0.0;
       final extraKmFare = overKm > 0 ? (overKm * _perKmRate).round() : 0;
 
+      int waitingFare = 0;
+      final arrivedIso = (ride['captain_arrived_at'] ?? '').toString();
+      final verifiedIso = (ride['pickup_verified_at'] ?? '').toString();
+      final arrivedAt = arrivedIso.isNotEmpty
+          ? DateTime.tryParse(arrivedIso)
+          : _arrivingStartedAt;
+      final verifiedAt = verifiedIso.isNotEmpty
+          ? DateTime.tryParse(verifiedIso)
+          : null;
+      if (arrivedAt != null && verifiedAt != null && _waitingChargePerMin > 0) {
+        final waitedMins = (verifiedAt.difference(arrivedAt).inSeconds / 60.0).floor();
+        final billableWait = math.max(0, waitedMins - _waitingFreeMinutes);
+        waitingFare = billableWait * _waitingChargePerMin;
+      }
+      final nightFare = (ride['night_fare'] as num? ?? 0).toInt();
+
       final baseFinalFare = (ride['final_fare'] as num).toInt();
-      final updatedFinalFare = baseFinalFare + extraKmFare;
-      final updatedCommission = extraKmFare > 0
+      final updatedFinalFare = baseFinalFare + extraKmFare + waitingFare;
+      final updatedCommission = (extraKmFare > 0 || waitingFare > 0)
           ? ((updatedFinalFare * _commissionPercent) / 100).round()
           : (ride['commission_amount'] as num? ?? 0).toInt();
 
@@ -1704,6 +1761,8 @@ class CaptainController extends ChangeNotifier {
         'p_final_fare': updatedFinalFare,
         'p_commission': updatedCommission,
         'p_collected_to_company': collectedToCompany,
+        'p_waiting_fare': waitingFare,
+        'p_night_fare': nightFare,
       });
 
       final delta = (deltaRes as num? ?? 0).toInt();
@@ -1715,6 +1774,8 @@ class CaptainController extends ChangeNotifier {
         ...ride,
         'actual_distance_km': actualKm,
         'extra_km_fare': extraKmFare,
+        'waiting_fare': waitingFare,
+        'night_fare': nightFare,
         'final_fare': updatedFinalFare,
         'commission_amount': updatedCommission,
         'collected_to_company': collectedToCompany,
