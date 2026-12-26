@@ -18,7 +18,8 @@ class CaptainAiAssistantSheet extends StatefulWidget {
   }
 
   @override
-  State<CaptainAiAssistantSheet> createState() => _CaptainAiAssistantSheetState();
+  State<CaptainAiAssistantSheet> createState() =>
+      _CaptainAiAssistantSheetState();
 }
 
 class _CaptainAiAssistantSheetState extends State<CaptainAiAssistantSheet> {
@@ -28,10 +29,20 @@ class _CaptainAiAssistantSheetState extends State<CaptainAiAssistantSheet> {
     {
       'sender': 'ai',
       'text':
-          'Namaste Captain! Main GoTurant AI hoon. Wallet recharge check, 0% Daily Pass, Work Zone, ya KYC/Area ban ke baare mein kuch bhi poochiye.',
+          'Namaste Captain! Aap Hindi (हिंदी) ya English dono mein kuchh bhi poochh sakte hain — GT ID, Aaj ki kamai, Wallet/PayU recharge, 0% Daily Pass, KYC ya Date/Time!',
     },
   ];
   bool _busy = false;
+  String _replyLang = 'auto'; // 'auto' | 'hi' | 'en'
+
+  @override
+  void initState() {
+    super.initState();
+    final ctrl = context.read<CaptainController>();
+    if (ctrl.isHindi) {
+      _replyLang = 'hi';
+    }
+  }
 
   @override
   void dispose() {
@@ -52,7 +63,7 @@ class _CaptainAiAssistantSheetState extends State<CaptainAiAssistantSheet> {
     _scrollToBottom();
 
     final ctrl = context.read<CaptainController>();
-    final reply = await ctrl.askAiAssistant(msg);
+    final reply = await ctrl.askAiAssistant(msg, lang: _replyLang);
     if (!mounted) return;
 
     setState(() {
@@ -66,7 +77,7 @@ class _CaptainAiAssistantSheetState extends State<CaptainAiAssistantSheet> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scrollCtrl.hasClients) {
         _scrollCtrl.animateTo(
-          _scrollCtrl.position.maxScrollExtent + 120,
+          _scrollCtrl.position.maxScrollExtent + 140,
           duration: const Duration(milliseconds: 250),
           curve: Curves.easeOut,
         );
@@ -80,7 +91,7 @@ class _CaptainAiAssistantSheetState extends State<CaptainAiAssistantSheet> {
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
       child: SizedBox(
-        height: MediaQuery.of(context).size.height * 0.72,
+        height: MediaQuery.of(context).size.height * 0.78,
         child: Column(
           children: [
             const SizedBox(height: 10),
@@ -93,21 +104,51 @@ class _CaptainAiAssistantSheetState extends State<CaptainAiAssistantSheet> {
               ),
             ),
             ListTile(
-              leading: CircleAvatar(
+              leading: const CircleAvatar(
                 backgroundColor: AppTheme.primaryYellow,
-                child: const Icon(Icons.auto_awesome, color: AppTheme.charcoal),
+                child: Icon(Icons.auto_awesome, color: AppTheme.charcoal),
               ),
               title: const Text(
-                'GoTurant Captain AI',
-                style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
+                'Captain AI (हिंदी + English)',
+                style: TextStyle(fontWeight: FontWeight.w900, fontSize: 15),
               ),
               subtitle: Text(
-                '24x7 Smart Sahayak • Wallet ₹${ctrl.walletBalance}',
-                style: const TextStyle(fontSize: 12),
+                '${ctrl.captainCode} • Wallet ₹${ctrl.walletBalance}',
+                style: const TextStyle(fontSize: 11.5),
               ),
               trailing: IconButton(
-                icon: const Icon(Icons.close),
+                icon: const Icon(Icons.close, size: 20),
                 onPressed: () => Navigator.pop(context),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 6),
+              child: Row(
+                children: [
+                  const Text(
+                    'Reply Language:',
+                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(width: 8),
+                  for (final opt in const [
+                    ('auto', 'Auto'),
+                    ('hi', 'हिंदी'),
+                    ('en', 'English'),
+                  ])
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: ChoiceChip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text(
+                          opt.$2,
+                          style: const TextStyle(
+                              fontSize: 11, fontWeight: FontWeight.w800),
+                        ),
+                        selected: _replyLang == opt.$1,
+                        onSelected: (_) => setState(() => _replyLang = opt.$1),
+                      ),
+                    ),
+                ],
               ),
             ),
             const Divider(height: 1),
@@ -117,15 +158,18 @@ class _CaptainAiAssistantSheetState extends State<CaptainAiAssistantSheet> {
               child: Row(
                 children: [
                   for (final q in const [
-                    'Mera wallet & recharge check karo',
-                    '0% Daily Pass kaise kaam karta hai?',
-                    'Aaj ki kamai & payout limit batao',
-                    'Mere area mein duty allowed hai?',
+                    'मेरी आज की कमाई और कैप्टन आईडी बताओ',
+                    'Check my Wallet & PayU recharge',
+                    'मेरा नाम और प्रोफ़ाइल विवरण बताओ',
+                    '0% Daily Pass & Credit limit rules',
+                    'आज कौन सा दिन और समय है?',
                   ])
                     Padding(
                       padding: const EdgeInsets.only(right: 6),
                       child: ActionChip(
-                        label: Text(q, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                        label: Text(q,
+                            style: const TextStyle(
+                                fontSize: 11, fontWeight: FontWeight.w700)),
                         onPressed: _busy ? null : () => _send(q),
                       ),
                     ),
@@ -141,16 +185,20 @@ class _CaptainAiAssistantSheetState extends State<CaptainAiAssistantSheet> {
                   final m = _messages[i];
                   final isAi = m['sender'] == 'ai';
                   return Align(
-                    alignment: isAi ? Alignment.centerLeft : Alignment.centerRight,
+                    alignment:
+                        isAi ? Alignment.centerLeft : Alignment.centerRight,
                     child: Container(
                       margin: const EdgeInsets.only(bottom: 10),
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 10),
                       constraints: BoxConstraints(
-                        maxWidth: MediaQuery.of(context).size.width * 0.78,
+                        maxWidth: MediaQuery.of(context).size.width * 0.80,
                       ),
                       decoration: BoxDecoration(
                         color: isAi
-                            ? (ctrl.isDark ? AppTheme.darkCard : const Color(0xFFF3F4F6))
+                            ? (ctrl.isDark
+                                ? AppTheme.darkCard
+                                : const Color(0xFFF3F4F6))
                             : AppTheme.primaryYellow,
                         borderRadius: BorderRadius.circular(16),
                       ),
@@ -158,7 +206,7 @@ class _CaptainAiAssistantSheetState extends State<CaptainAiAssistantSheet> {
                         m['text'] ?? '',
                         style: TextStyle(
                           fontSize: 13.5,
-                          height: 1.35,
+                          height: 1.38,
                           fontWeight: isAi ? FontWeight.w500 : FontWeight.w700,
                           color: isAi
                               ? (ctrl.isDark ? Colors.white : AppTheme.charcoal)
@@ -185,12 +233,13 @@ class _CaptainAiAssistantSheetState extends State<CaptainAiAssistantSheet> {
                       textInputAction: TextInputAction.send,
                       onSubmitted: (_) => _send(),
                       decoration: InputDecoration(
-                        hintText: 'Ask about wallet, PayU recharge, KYC, area...',
+                        hintText: 'हिंदी या English में कोई भी सवाल पूछें...',
                         isDense: true,
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(24),
                         ),
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                        contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 16, vertical: 12),
                       ),
                     ),
                   ),
@@ -198,7 +247,8 @@ class _CaptainAiAssistantSheetState extends State<CaptainAiAssistantSheet> {
                   CircleAvatar(
                     backgroundColor: AppTheme.charcoal,
                     child: IconButton(
-                      icon: const Icon(Icons.send_rounded, color: AppTheme.primaryYellow, size: 19),
+                      icon: const Icon(Icons.send_rounded,
+                          color: AppTheme.primaryYellow, size: 19),
                       onPressed: _busy ? null : () => _send(),
                     ),
                   ),

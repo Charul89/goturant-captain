@@ -1898,12 +1898,13 @@ class CaptainController extends ChangeNotifier {
     await autoVerifyPendingRecharges();
   }
 
-  Future<String> askAiAssistant(String message) async {
+  Future<String> askAiAssistant(String message, {String? lang}) async {
     if (_profile == null) return 'Please login first to use GoTurant AI.';
     try {
       final res = await _db.functions.invoke('ai-assistant', body: {
         'role': 'captain',
         'message': message,
+        'lang': lang ?? (_isHindi ? 'hi' : 'auto'),
         'profile_id': _profile!['id'],
         'captain_id': _captain?['id'],
         'lat': _currentLocation.latitude,
