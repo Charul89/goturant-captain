@@ -217,7 +217,7 @@ class GoTurantAlertService : Service() {
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
-            .setTimeoutAfter(25000L)
+            .setTimeoutAfter(20000L)
             .setContentIntent(openPi)
             .setFullScreenIntent(openPi, true)
 
@@ -345,7 +345,7 @@ class GoTurantAlertService : Service() {
         try {
             wm.addView(wrapper, params)
             overlayView = wrapper
-            handler.postDelayed({ removeFloatingBanner() }, 23000L)
+            handler.postDelayed({ removeFloatingBanner() }, 20000L)
         } catch (_: Exception) {
             overlayView = null
         }
@@ -426,6 +426,7 @@ class GoTurantAlertService : Service() {
             } catch (_: Exception) {
                 mp.setDataSource(this, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION))
             }
+            mp.isLooping = true
             mp.setOnCompletionListener { it.release() }
             mp.prepare()
             mp.start()

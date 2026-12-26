@@ -140,6 +140,9 @@ class CaptainController extends ChangeNotifier {
   DateTime? _lastGeoLookupAt;
   DateTime? _arrivingStartedAt;
   String _arrivingTripId = '';
+  bool _showHighDemandAreas = true;
+  bool _acceptingRide = false;
+  final Map<String, DateTime> _offerSeenAt = {};
 
   LatLng _currentLocation = const LatLng(26.4650, 79.5150);
   List<Map<String, dynamic>> _pendingRides = [];
@@ -230,6 +233,23 @@ class CaptainController extends ChangeNotifier {
   bool get hindiVoiceEnabled => _hindiVoiceEnabled;
   String get lastRechargeOrderRef => _lastRechargeOrderRef;
   bool get aiAssistantEnabled => _aiAssistantEnabled;
+  bool get showHighDemandAreas => _showHighDemandAreas;
+  void toggleHighDemandAreas(bool v) {
+    _showHighDemandAreas = v;
+    notifyListeners();
+  }
+  DateTime offerDeadline(Map<String, dynamic> ride) {
+    final rid = (ride['id'] ?? '').toString();
+    final expRaw = ride['offer_expires_at']?.toString();
+    final dbExp = expRaw != null ? DateTime.tryParse(expRaw)?.toLocal() : null;
+    if (dbExp != null) return dbExp;
+    final seen = _offerSeenAt.putIfAbsent(rid, () => DateTime.now());
+    return seen.add(const Duration(seconds: 20));
+  }
+  int remainingOfferSeconds(Map<String, dynamic> ride) {
+    final diff = offerDeadline(ride).difference(DateTime.now()).inSeconds;
+    return diff.clamp(0, 20);
+  }
   List<Map<String, dynamic>> get serviceRegions => _serviceRegions;
   List<Map<String, dynamic>> get pendingOnlineRecharges => _pendingOnlineRecharges;
   Map<String, String> get currentGeoDetails => _currentGeoDetails;
@@ -1314,6 +1334,9 @@ class CaptainController extends ChangeNotifier {
           return da.compareTo(db);
         });
         _pendingRides = list;
+        for (final r in list) {
+          _offerSeenAt.putIfAbsent(r['id'].toString(), () => DateTime.now());
+        }
         final newRides = list
             .where((r) => !_alertedRideIds.contains(r['id'].toString()))
             .toList();
@@ -1547,17 +1570,31 @@ class CaptainController extends ChangeNotifier {
 
   Future<String?> acceptRide(String rideId) async {
     if (_captain == null) return 'Captain profile missing.';
-    await stopRideAlertSound();
-    final accepted = await _db.rpc('accept_ride_atomic', params: {
-      'p_ride_id': rideId,
-      'p_captain_id': _captain!['id'],
-    });
-    if (accepted != true) {
+    if (_acceptingRide) return null;
+    _acceptingRide = true;
+    notifyListeners();
+    try {
+      await stopRideAlertSound();
+      final accepted = await _db.rpc('accept_ride_atomic', params: {
+        'p_ride_id': rideId,
+        'p_captain_id': _captain!['id'],
+      });
+      if (accepted != true) {
+        await refreshCaptainState();
+        return 'Ride was already accepted or you are not ON DUTY & FREE.';
+      }
+      _offerSeenAt.remove(rideId);
       await refreshCaptainState();
-      return 'Ride was already accepted or you are not ON DUTY & FREE.';
+      return null;
+    } finally {
+      _acceptingRide = false;
+      notifyListeners();
     }
-    await refreshCaptainState();
-    return null;
+  }
+
+  Future<void> expireTimedOutOffer(String rideId) async {
+    _offerSeenAt.remove(rideId);
+    await rejectRide(rideId);
   }
 
   Future<void> rejectRide(String rideId) async {

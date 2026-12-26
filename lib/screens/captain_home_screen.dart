@@ -97,120 +97,265 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen>
               });
             }
             final isParcel = top['booking_type'] == 'parcel';
-            return AlertDialog(
-              backgroundColor: const Color(0xFF18181B),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(22),
-                side: const BorderSide(color: AppTheme.primaryYellow, width: 2),
-              ),
-              title: Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: AppTheme.primaryYellow,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Icon(
-                      isParcel ? Icons.inventory_2 : Icons.directions_bike,
-                      color: AppTheme.charcoal,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          isParcel ? 'NEW PARCEL ORDER' : 'NEW RIDE REQUEST',
-                          style: const TextStyle(
-                            color: AppTheme.primaryYellow,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w900,
-                          ),
-                        ),
-                        Text(
-                          '₹${top['final_fare']} • ${top['distance_km']} km trip',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 18,
-                            fontWeight: FontWeight.w900,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  IconButton(
-                    onPressed: liveCtrl.stopRideAlertSound,
-                    icon: const Icon(Icons.volume_off, color: Colors.white70),
-                    tooltip: 'Mute alert',
-                  ),
-                ],
-              ),
-              content: Column(
+            final fare = top['final_fare'] ?? 0;
+            final payLabel = (top['payment_method'] ?? 'cash').toString().toUpperCase() == 'CASH'
+                ? 'Cash Payment (₹$fare)'
+                : 'Online Payment (₹$fare)';
+            final deadline = liveCtrl.offerDeadline(top);
+            return Dialog(
+              backgroundColor: Colors.transparent,
+              insetPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 20),
+              child: Column(
                 mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: AppTheme.ecoGreen.withAlpha(45),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(
-                      'Pickup is $pickupKm km from your current location',
-                      style: const TextStyle(
-                        color: Color(0xFF86EFAC),
-                        fontWeight: FontWeight.w800,
-                        fontSize: 12,
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Material(
+                        color: Colors.white,
+                        shape: const CircleBorder(),
+                        child: IconButton(
+                          icon: const Icon(Icons.volume_off, color: AppTheme.charcoal, size: 20),
+                          tooltip: 'Mute ringtone',
+                          onPressed: liveCtrl.stopRideAlertSound,
+                        ),
                       ),
-                    ),
+                      ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.white,
+                          foregroundColor: AppTheme.charcoal,
+                          elevation: 3,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                        ),
+                        onPressed: () {
+                          liveCtrl.rejectRide(topId);
+                          if (ctx.mounted && Navigator.of(ctx).canPop()) {
+                            Navigator.of(ctx).pop();
+                          }
+                        },
+                        child: const Text(
+                          'Skip Order',
+                          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                        ),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 10),
-                  Text(
-                    'Pickup: ${top['pickup_name']}',
-                    style: const TextStyle(
-                        color: Colors.white, fontWeight: FontWeight.w700),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'Drop: ${top['drop_name']}',
-                    style: const TextStyle(
-                        color: Color(0xFFD4D4D8), fontWeight: FontWeight.w600),
-                  ),
-                  const SizedBox(height: 14),
-                  SlideActionButton(
-                    label: 'Slide to Accept • ₹${top['final_fare']}',
-                    trackColor: AppTheme.ecoGreen,
-                    onCompleted: () async {
-                      final err = await liveCtrl.acceptRide(topId);
-                      if (ctx.mounted && Navigator.of(ctx).canPop()) {
-                        Navigator.of(ctx).pop();
-                      }
-                      if (err != null && context.mounted) {
-                        ScaffoldMessenger.of(context)
-                            .showSnackBar(SnackBar(content: Text(err)));
-                      }
-                    },
+                  Stack(
+                    clipBehavior: Clip.none,
+                    alignment: Alignment.topCenter,
+                    children: [
+                      Container(
+                        margin: const EdgeInsets.only(top: 32),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(18),
+                          boxShadow: const [
+                            BoxShadow(color: Colors.black38, blurRadius: 20, offset: Offset(0, 8)),
+                          ],
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.fromLTRB(16, 40, 16, 14),
+                              decoration: const BoxDecoration(
+                                color: Color(0xFF152935),
+                                borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+                              ),
+                              child: Column(
+                                children: [
+                                  Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Icon(
+                                        isParcel ? Icons.inventory_2_rounded : Icons.directions_bike_rounded,
+                                        color: AppTheme.primaryYellow,
+                                        size: 24,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Text(
+                                        isParcel ? 'Parcel Delivery' : 'GoTurant Ride',
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontWeight: FontWeight.w900,
+                                          fontSize: 17,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    payLabel,
+                                    style: const TextStyle(
+                                      color: Color(0xFFCBD5E1),
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.all(16),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Column(
+                                        children: [
+                                          const SizedBox(height: 4),
+                                          Container(
+                                            width: 11,
+                                            height: 11,
+                                            decoration: const BoxDecoration(
+                                              color: Color(0xFF16A34A),
+                                              shape: BoxShape.circle,
+                                            ),
+                                          ),
+                                          Container(width: 2, height: 28, color: const Color(0xFFE2E8F0)),
+                                          Container(
+                                            width: 11,
+                                            height: 11,
+                                            decoration: const BoxDecoration(
+                                              color: Color(0xFFDC2626),
+                                              shape: BoxShape.circle,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(width: 12),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              'Pickup • $pickupKm km away',
+                                              style: const TextStyle(
+                                                fontWeight: FontWeight.w900,
+                                                fontSize: 13,
+                                                color: Colors.black87,
+                                              ),
+                                            ),
+                                            Text(
+                                              '${top['pickup_name'] ?? ''}',
+                                              maxLines: 2,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(fontSize: 12.5, color: Color(0xFF4B5563)),
+                                            ),
+                                            const SizedBox(height: 10),
+                                            Text(
+                                              'Drop • ${top['distance_km'] ?? 0} kms',
+                                              style: const TextStyle(
+                                                fontWeight: FontWeight.w900,
+                                                fontSize: 13,
+                                                color: Colors.black87,
+                                              ),
+                                            ),
+                                            Text(
+                                              '${top['drop_name'] ?? ''}',
+                                              maxLines: 2,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(fontSize: 12.5, color: Color(0xFF4B5563)),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 16),
+                                  Row(
+                                    children: [
+                                      SizedBox(
+                                        height: 50,
+                                        width: 52,
+                                        child: OutlinedButton(
+                                          style: OutlinedButton.styleFrom(
+                                            padding: EdgeInsets.zero,
+                                            foregroundColor: AppTheme.charcoal,
+                                            side: const BorderSide(color: Color(0xFFD1D5DB)),
+                                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                          ),
+                                          onPressed: () {
+                                            liveCtrl.rejectRide(topId);
+                                            if (ctx.mounted && Navigator.of(ctx).canPop()) {
+                                              Navigator.of(ctx).pop();
+                                            }
+                                          },
+                                          child: const Icon(Icons.close, size: 22),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: SizedBox(
+                                          height: 50,
+                                          child: ElevatedButton(
+                                            style: ElevatedButton.styleFrom(
+                                              backgroundColor: AppTheme.primaryYellow,
+                                              foregroundColor: AppTheme.charcoal,
+                                              elevation: 0,
+                                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                            ),
+                                            onPressed: () async {
+                                              final err = await liveCtrl.acceptRide(topId);
+                                              if (ctx.mounted && Navigator.of(ctx).canPop()) {
+                                                Navigator.of(ctx).pop();
+                                              }
+                                              if (err != null && context.mounted) {
+                                                ScaffoldMessenger.of(context)
+                                                    .showSnackBar(SnackBar(content: Text(err)));
+                                              }
+                                            },
+                                            child: Row(
+                                              mainAxisAlignment: MainAxisAlignment.center,
+                                              children: [
+                                                const Text(
+                                                  'ACCEPT RIDE',
+                                                  style: TextStyle(fontWeight: FontWeight.w900, fontSize: 15),
+                                                ),
+                                                const SizedBox(width: 10),
+                                                _RapidoTimerRing(
+                                                  deadline: deadline,
+                                                  size: 30,
+                                                  compact: true,
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Positioned(
+                        top: 0,
+                        child: _RapidoTimerRing(
+                          deadline: deadline,
+                          size: 64,
+                          onExpired: () {
+                            liveCtrl.expireTimedOutOffer(topId);
+                            if (ctx.mounted && Navigator.of(ctx).canPop()) {
+                              Navigator.of(ctx).pop();
+                            }
+                          },
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
-              actions: [
-                TextButton(
-                  onPressed: () {
-                    liveCtrl.rejectRide(topId);
-                    if (ctx.mounted && Navigator.of(ctx).canPop()) {
-                      Navigator.of(ctx).pop();
-                    }
-                  },
-                  child: const Text(
-                    'Reject Order',
-                    style: TextStyle(
-                        color: Color(0xFFFCA5A5), fontWeight: FontWeight.w800),
-                  ),
-                ),
-              ],
             );
           },
         ),
@@ -459,7 +604,7 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen>
 
     return Column(
       children: [
-        // Duty & Availability Bar (Clean Light White / Dark Mode adaptive + 3D vehicle badge)
+        // Rapido-Style Top Duty Pill Bar + Dark Today's Earnings Header
         Container(
           decoration: BoxDecoration(
             color: ctrl.isDark ? AppTheme.darkCard : Colors.white,
@@ -469,66 +614,104 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen>
               ),
             ),
           ),
-          padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
           child: Row(
             children: [
               CaptainVehicleArt3D(
                 category: vehicleCategory,
-                width: 44,
-                height: 30,
+                width: 40,
+                height: 28,
                 podium: true,
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      ctrl.isOnRide
-                          ? 'ON RIDE (BUSY)'
-                          : (ctrl.isOnDutyFree
-                              ? 'ON DUTY • FREE'
-                              : 'OFFLINE'),
-                      style: TextStyle(
-                        color: ctrl.isOnRide
-                            ? AppTheme.primaryYellowDark
-                            : (ctrl.isOnDutyFree
-                                ? AppTheme.ecoGreen
-                                : (ctrl.isDark
-                                    ? Colors.white70
-                                    : AppTheme.mutedText)),
-                        fontWeight: FontWeight.w900,
-                        fontSize: 15,
-                      ),
-                    ),
-                    Text(
-                      '${ctrl.captainCode} • ${cap?['vehicle_number'] ?? ''} • Wallet ₹${ctrl.walletBalance}',
-                      style: TextStyle(
-                        color: ctrl.isDark ? Colors.white60 : AppTheme.mutedText,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              IconButton(
-                onPressed: ctrl.triggerSos,
-                icon: const Icon(Icons.sos, color: AppTheme.dangerRed, size: 28),
-                tooltip: 'Emergency SOS',
-              ),
-              Switch(
-                value: ctrl.isOnDutyFree || ctrl.isOnRide,
-                activeColor: AppTheme.ecoGreen,
-                onChanged: (val) async {
-                  final err = await ctrl.toggleDuty(val);
+              const Spacer(),
+              GestureDetector(
+                onTap: () async {
+                  final nextVal = !(ctrl.isOnDutyFree || ctrl.isOnRide);
+                  final err = await ctrl.toggleDuty(nextVal);
                   if (err != null && context.mounted) {
                     ScaffoldMessenger.of(context)
                         .showSnackBar(SnackBar(content: Text(err)));
                   }
                 },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(99),
+                    border: Border.all(
+                      color: ctrl.isOnDutyFree || ctrl.isOnRide
+                          ? const Color(0xFF16A34A)
+                          : const Color(0xFFD1D5DB),
+                      width: 2,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        ctrl.isOnRide
+                            ? 'ON RIDE'
+                            : (ctrl.isOnDutyFree ? 'ON DUTY' : 'OFFLINE'),
+                        style: TextStyle(
+                          color: ctrl.isOnRide
+                              ? AppTheme.primaryYellowDark
+                              : (ctrl.isOnDutyFree
+                                  ? const Color(0xFF16A34A)
+                                  : Colors.black54),
+                          fontWeight: FontWeight.w900,
+                          fontSize: 13,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        width: 18,
+                        height: 18,
+                        decoration: BoxDecoration(
+                          color: ctrl.isOnDutyFree || ctrl.isOnRide
+                              ? const Color(0xFF16A34A)
+                              : Colors.grey.shade400,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const Spacer(),
+              IconButton(
+                onPressed: ctrl.triggerSos,
+                icon: const Icon(Icons.sos, color: AppTheme.dangerRed, size: 26),
+                tooltip: 'Emergency SOS',
               ),
             ],
+          ),
+        ),
+        InkWell(
+          onTap: () => _openStreakAndControlsSheet(context, ctrl),
+          child: Container(
+            width: double.infinity,
+            color: const Color(0xFF1F2937),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            child: Row(
+              children: [
+                const Text(
+                  "Today's Earnings",
+                  style: TextStyle(color: Colors.white70, fontSize: 12.5, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(width: 10),
+                Text(
+                  '₹${ctrl.todayEarnings}.0',
+                  style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w900),
+                ),
+                const Spacer(),
+                Text(
+                  '${ctrl.captainCode} • Wallet ₹${ctrl.walletBalance}',
+                  style: const TextStyle(color: Color(0xFFFDE047), fontSize: 11.5, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(width: 4),
+                const Icon(Icons.keyboard_arrow_down, color: Colors.white70, size: 18),
+              ],
+            ),
           ),
         ),
 
@@ -642,45 +825,49 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen>
           child: Container(
             width: double.infinity,
             margin: const EdgeInsets.fromLTRB(12, 6, 12, 4),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
             decoration: BoxDecoration(
               gradient: const LinearGradient(
                 colors: [Color(0xFF15803D), Color(0xFF16A34A)],
               ),
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(12),
             ),
             child: Row(
               children: [
+                const CircleAvatar(
+                  radius: 14,
+                  backgroundColor: Colors.white,
+                  child: Icon(Icons.timer_outlined, color: Color(0xFF15803D), size: 17),
+                ),
+                const SizedBox(width: 10),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: Colors.white24,
-                          borderRadius: BorderRadius.circular(99),
-                        ),
-                        child: Text(
-                          ctrl.hasZeroCommissionStreakPass
-                              ? '0% Commission Pass Active'
-                              : 'Best Performance',
-                          style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w800),
-                        ),
-                      ),
-                      const SizedBox(height: 4),
                       Text(
-                        'Today: ₹${ctrl.todayEarnings} (${ctrl.todayCompletedRides} rides)  •  Streak ${ctrl.streakRidesCount}/${ctrl.streakTarget} →',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w900,
-                        ),
+                        ctrl.hasZeroCommissionStreakPass
+                            ? '0% Commission Streak ACTIVE'
+                            : 'Incentive streak active (${ctrl.todayCompletedRides} rides today)',
+                        style: const TextStyle(color: Colors.white70, fontSize: 10.5, fontWeight: FontWeight.w700),
+                      ),
+                      Text(
+                        '${ctrl.streakRidesCount}/${ctrl.streakTarget} Orders Complete',
+                        style: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w900),
                       ),
                     ],
                   ),
                 ),
-                const Icon(Icons.emoji_events, color: AppTheme.primaryYellow, size: 30),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: AppTheme.primaryYellow,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: const Text(
+                    'Live',
+                    style: TextStyle(color: AppTheme.charcoal, fontSize: 11, fontWeight: FontWeight.w900),
+                  ),
+                ),
               ],
             ),
           ),
@@ -718,17 +905,17 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen>
                           'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
                       userAgentPackageName: 'in.goturant.captain',
                     ),
-                  if (activeTrip == null && ctrl.demandZones.isNotEmpty)
+                  if (activeTrip == null && ctrl.showHighDemandAreas && ctrl.demandZones.isNotEmpty)
                     CircleLayer(
                       circles: [
                         for (final dz in ctrl.demandZones)
                           CircleMarker(
                             point: LatLng((dz['lat'] as num).toDouble(), (dz['lng'] as num).toDouble()),
-                            radius: 520,
+                            radius: 620,
                             useRadiusInMeter: true,
-                            color: const Color(0xFFF43F5E).withAlpha(42),
-                            borderColor: const Color(0xFFE11D48).withAlpha(140),
-                            borderStrokeWidth: 1.5,
+                            color: const Color(0xFFEF4444).withAlpha(65),
+                            borderColor: const Color(0xFFDC2626).withAlpha(185),
+                            borderStrokeWidth: 2,
                           ),
                       ],
                     ),
@@ -747,26 +934,23 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen>
                   MarkerLayer(
                     markers: [
                       ...markers,
-                      if (activeTrip == null)
+                      if (activeTrip == null && ctrl.showHighDemandAreas)
                         for (final dz in ctrl.demandZones.take(5))
                           Marker(
                             point: LatLng((dz['lat'] as num).toDouble(), (dz['lng'] as num).toDouble()),
-                            width: 96,
-                            height: 28,
+                            width: 36,
+                            height: 36,
                             child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
                               decoration: BoxDecoration(
-                                color: ctrl.surgeEnabled ? AppTheme.ecoGreen : const Color(0xFFE11D48),
-                                borderRadius: BorderRadius.circular(10),
+                                color: const Color(0xFF16A34A),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(color: Colors.white, width: 2),
+                                boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 5)],
                               ),
                               alignment: Alignment.center,
                               child: Text(
-                                ctrl.surgeEnabled
-                                    ? '₹${ctrl.maxSurgeMultiplier}x >'
-                                    : 'High Demand',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w900),
+                                ctrl.surgeEnabled ? '${ctrl.maxSurgeMultiplier}x' : '₹',
+                                style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w900),
                               ),
                             ),
                           ),
@@ -776,47 +960,77 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen>
               ),
               if (activeTrip == null)
                 Positioned(
-                  left: 12,
-                  right: 12,
-                  bottom: 10,
-                  child: Row(
-                    children: [
-                      ActionChip(
-                        avatar: Icon(
-                          Icons.location_on_outlined,
-                          size: 16,
-                          color: ctrl.gharWapsiMode ? AppTheme.ecoGreen : AppTheme.charcoal,
-                        ),
-                        backgroundColor: Colors.white,
-                        label: Text(
-                          ctrl.gharWapsiMode ? 'Work Zone: ON' : 'Work Zone',
-                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12, color: Colors.black87),
-                        ),
-                        onPressed: () => _openWorkZoneSheet(context, ctrl),
-                      ),
-                      const SizedBox(width: 8),
-                      ActionChip(
-                        avatar: const Icon(Icons.currency_rupee, size: 16, color: AppTheme.accentBlue),
-                        backgroundColor: Colors.white,
-                        label: const Text(
-                          'Best Pickup',
-                          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12, color: Colors.black87),
-                        ),
-                        onPressed: () => _focusBestPickup(context, ctrl),
-                      ),
-                      if (ctrl.aiAssistantEnabled) ...[
-                        const SizedBox(width: 8),
-                        ActionChip(
-                          avatar: const Icon(Icons.auto_awesome, size: 16, color: AppTheme.primaryYellow),
-                          backgroundColor: AppTheme.charcoal,
-                          label: const Text(
-                            'Ask AI',
-                            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12, color: AppTheme.primaryYellow),
+                  left: 10,
+                  right: 10,
+                  bottom: 8,
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(20),
+                            boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 6)],
                           ),
-                          onPressed: () => CaptainAiAssistantSheet.open(context),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Text(
+                                'High demand',
+                                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 11.5, color: Colors.black87),
+                              ),
+                              const SizedBox(width: 4),
+                              SizedBox(
+                                height: 28,
+                                child: Switch(
+                                  value: ctrl.showHighDemandAreas,
+                                  activeColor: const Color(0xFFDC2626),
+                                  onChanged: ctrl.toggleHighDemandAreas,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
+                        const SizedBox(width: 6),
+                        ActionChip(
+                          avatar: Icon(
+                            Icons.location_on_outlined,
+                            size: 16,
+                            color: ctrl.gharWapsiMode ? AppTheme.ecoGreen : AppTheme.charcoal,
+                          ),
+                          backgroundColor: Colors.white,
+                          label: Text(
+                            ctrl.gharWapsiMode ? 'Work Zone: ON' : 'Work Zone',
+                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12, color: Colors.black87),
+                          ),
+                          onPressed: () => _openWorkZoneSheet(context, ctrl),
+                        ),
+                        const SizedBox(width: 6),
+                        ActionChip(
+                          avatar: const Icon(Icons.currency_rupee, size: 16, color: AppTheme.accentBlue),
+                          backgroundColor: Colors.white,
+                          label: const Text(
+                            'Best Pickup',
+                            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12, color: Colors.black87),
+                          ),
+                          onPressed: () => _focusBestPickup(context, ctrl),
+                        ),
+                        if (ctrl.aiAssistantEnabled) ...[
+                          const SizedBox(width: 6),
+                          ActionChip(
+                            avatar: const Icon(Icons.auto_awesome, size: 16, color: AppTheme.primaryYellow),
+                            backgroundColor: AppTheme.charcoal,
+                            label: const Text(
+                              'Ask AI',
+                              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12, color: AppTheme.primaryYellow),
+                            ),
+                            onPressed: () => CaptainAiAssistantSheet.open(context),
+                          ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
                 ),
             ],
@@ -921,6 +1135,11 @@ class _RequestsPanel extends StatelessWidget {
             itemCount: ctrl.pendingRides.length,
             itemBuilder: (_, idx) {
               final r = ctrl.pendingRides[idx];
+              final rid = r['id'].toString();
+              final isParcel = r['booking_type'] == 'parcel';
+              final fare = r['final_fare'] ?? 0;
+              final payText = (r['payment_method'] ?? 'cash').toString().toUpperCase();
+              final deadline = ctrl.offerDeadline(r);
               final pickupKm = OsmService.haversineKm(
                 ctrl.currentLocation,
                 LatLng((r['pickup_lat'] as num).toDouble(),
@@ -928,10 +1147,10 @@ class _RequestsPanel extends StatelessWidget {
               );
               return Card(
                 shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16),
-                  side: const BorderSide(
-                      color: AppTheme.primaryYellowDark, width: 2),
+                  borderRadius: BorderRadius.circular(18),
+                  side: const BorderSide(color: Color(0xFFE5E7EB), width: 1.5),
                 ),
+                elevation: 2,
                 child: Padding(
                   padding: const EdgeInsets.all(14),
                   child: Column(
@@ -939,76 +1158,122 @@ class _RequestsPanel extends StatelessWidget {
                     children: [
                       Row(
                         children: [
-                          if (r['booking_type'] == 'parcel')
-                            Container(
-                              margin: const EdgeInsets.only(right: 6),
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: AppTheme.primaryYellow,
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: Text(
-                                'PARCEL ${r['parcel_weight_kg'] ?? ''}kg',
-                                style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: AppTheme.charcoal),
-                              ),
-                            ),
-                          Expanded(
-                            child: Text(
-                              'Pickup $pickupKm km away • Trip ${r['distance_km']} km',
-                              style: const TextStyle(
-                                  fontWeight: FontWeight.w700, fontSize: 12),
-                            ),
-                          ),
-                          Text(
-                            '₹${r['final_fare']}',
-                            style: const TextStyle(
-                              fontSize: 20,
-                              fontWeight: FontWeight.w900,
-                              color: AppTheme.ecoGreen,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      Text('Pickup: ${r['pickup_name']}',
-                          style: const TextStyle(fontWeight: FontWeight.w700)),
-                      if ((r['pickup_landmark'] ?? '').toString().trim().isNotEmpty)
-                        Text('Landmark: ${r['pickup_landmark']}',
-                            style: const TextStyle(fontSize: 11, color: AppTheme.accentBlue, fontWeight: FontWeight.w700)),
-                      Text('Drop: ${r['drop_name']}',
-                          style: const TextStyle(fontWeight: FontWeight.w600)),
-                      const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: AppTheme.dangerRed,
-                                side: const BorderSide(
-                                    color: AppTheme.dangerRed, width: 1.5),
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 12),
-                              ),
-                              onPressed: () =>
-                                  ctrl.rejectRide(r['id'].toString()),
-                              icon: const Icon(Icons.close, size: 18),
-                              label: const Text('Reject'),
+                          CircleAvatar(
+                            radius: 17,
+                            backgroundColor: const Color(0xFFF3F4F6),
+                            child: Icon(
+                              isParcel ? Icons.inventory_2 : Icons.directions_bike,
+                              color: AppTheme.charcoal,
+                              size: 18,
                             ),
                           ),
                           const SizedBox(width: 10),
                           Expanded(
-                            flex: 2,
-                            child: SlideActionButton(
-                              label: 'Slide to Accept',
-                              trackColor: AppTheme.ecoGreen,
-                              onCompleted: () async {
-                                final err =
-                                    await ctrl.acceptRide(r['id'].toString());
-                                if (err != null && context.mounted) {
-                                  ScaffoldMessenger.of(context)
-                                      .showSnackBar(SnackBar(content: Text(err)));
-                                }
-                              },
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '${idx + 1} Order • ${isParcel ? 'PARCEL' : 'RIDE'}',
+                                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: AppTheme.mutedText),
+                                ),
+                                Text(
+                                  '₹$fare ($payText)',
+                                  style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
+                                ),
+                              ],
+                            ),
+                          ),
+                          _RapidoTimerRing(
+                            deadline: deadline,
+                            size: 38,
+                            onExpired: () => ctrl.expireTimedOutOffer(rid),
+                          ),
+                        ],
+                      ),
+                      const Divider(height: 18),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Column(
+                            children: [
+                              const SizedBox(height: 4),
+                              Container(width: 9, height: 9, decoration: const BoxDecoration(color: Color(0xFF16A34A), shape: BoxShape.circle)),
+                              Container(width: 1.5, height: 20, color: const Color(0xFFD1D5DB)),
+                              Container(width: 9, height: 9, decoration: const BoxDecoration(color: Color(0xFFDC2626), shape: BoxShape.circle)),
+                            ],
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('${r['pickup_name']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5)),
+                                const SizedBox(height: 8),
+                                Text('${r['drop_name']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Text('Pickup: $pickupKm Km', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                          const SizedBox(width: 16),
+                          Text('Drop: ${r['distance_km']} Km', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          SizedBox(
+                            height: 46,
+                            width: 48,
+                            child: OutlinedButton(
+                              style: OutlinedButton.styleFrom(
+                                padding: EdgeInsets.zero,
+                                foregroundColor: AppTheme.charcoal,
+                                side: const BorderSide(color: Color(0xFFD1D5DB)),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                              ),
+                              onPressed: () => ctrl.rejectRide(rid),
+                              child: const Icon(Icons.close, size: 20),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: SizedBox(
+                              height: 46,
+                              child: ElevatedButton(
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: AppTheme.primaryYellow,
+                                  foregroundColor: AppTheme.charcoal,
+                                  elevation: 0,
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                ),
+                                onPressed: () async {
+                                  final err = await ctrl.acceptRide(rid);
+                                  if (err != null && context.mounted) {
+                                    ScaffoldMessenger.of(context)
+                                        .showSnackBar(SnackBar(content: Text(err)));
+                                  }
+                                },
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    const Text(
+                                      'Accept',
+                                      style: TextStyle(fontWeight: FontWeight.w900, fontSize: 15),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    _RapidoTimerRing(
+                                      deadline: deadline,
+                                      size: 28,
+                                      compact: true,
+                                    ),
+                                  ],
+                                ),
+                              ),
                             ),
                           ),
                         ],
@@ -1683,6 +1948,105 @@ class _ArrivingWaitBadgeState extends State<_ArrivingWaitBadge> {
               fontSize: 12,
               fontWeight: FontWeight.w800,
               color: overtime ? AppTheme.dangerRed : AppTheme.accentBlue,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RapidoTimerRing extends StatefulWidget {
+  final DateTime deadline;
+  final double size;
+  final bool compact;
+  final VoidCallback? onExpired;
+
+  const _RapidoTimerRing({
+    required this.deadline,
+    this.size = 56,
+    this.compact = false,
+    this.onExpired,
+  });
+
+  @override
+  State<_RapidoTimerRing> createState() => _RapidoTimerRingState();
+}
+
+class _RapidoTimerRingState extends State<_RapidoTimerRing> {
+  Timer? _timer;
+  int _sec = 20;
+  bool _firedExpired = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncTime();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) _syncTime();
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant _RapidoTimerRing oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.deadline != widget.deadline) {
+      _firedExpired = false;
+      _syncTime();
+    }
+  }
+
+  void _syncTime() {
+    final diff = widget.deadline.difference(DateTime.now()).inSeconds;
+    final clamped = diff.clamp(0, 20);
+    setState(() => _sec = clamped);
+    if (diff <= 0 && !_firedExpired && widget.onExpired != null) {
+      _firedExpired = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        widget.onExpired?.call();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final urgent = _sec <= 5;
+    final ringColor = urgent ? AppTheme.dangerRed : const Color(0xFF16A34A);
+    return Container(
+      width: widget.size,
+      height: widget.size,
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        shape: BoxShape.circle,
+        boxShadow: [
+          BoxShadow(color: Colors.black12, blurRadius: 6, offset: Offset(0, 2)),
+        ],
+      ),
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          SizedBox(
+            width: widget.size - 4,
+            height: widget.size - 4,
+            child: CircularProgressIndicator(
+              value: (_sec / 20.0).clamp(0.0, 1.0),
+              strokeWidth: widget.compact ? 3.2 : 5.0,
+              backgroundColor: const Color(0xFFE5E7EB),
+              valueColor: AlwaysStoppedAnimation<Color>(ringColor),
+            ),
+          ),
+          Text(
+            '$_sec',
+            style: TextStyle(
+              color: Colors.black87,
+              fontWeight: FontWeight.w900,
+              fontSize: widget.compact ? 12 : (widget.size * 0.34),
             ),
           ),
         ],
