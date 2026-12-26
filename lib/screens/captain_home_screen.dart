@@ -98,9 +98,18 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen>
             }
             final isParcel = top['booking_type'] == 'parcel';
             final fare = top['final_fare'] ?? 0;
+            final rideCat = (top['vehicle_category'] ?? 'e_rickshaw').toString();
+            final tierLabel = switch (rideCat) {
+              'cab_non_ac' => 'CAB NON-AC (Without AC)',
+              'cab' => 'CAB AC',
+              'cab_suv' => 'CAB SUV (6-7 Seater)',
+              'auto' => 'AUTO',
+              'bike' => 'BIKE',
+              _ => 'E-RICKSHAW',
+            };
             final payLabel = (top['payment_method'] ?? 'cash').toString().toUpperCase() == 'CASH'
-                ? 'Cash Payment (₹$fare)'
-                : 'Online Payment (₹$fare)';
+                ? 'Cash Payment (₹$fare) • $tierLabel'
+                : 'Online Payment (₹$fare) • $tierLabel';
             final deadline = liveCtrl.offerDeadline(top);
             return Dialog(
               backgroundColor: Colors.transparent,
@@ -471,6 +480,22 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen>
                   ),
               ],
             const SizedBox(height: 10),
+            if (((ctrl.captain?['vehicle_category'] ?? '') == 'cab' ||
+                (ctrl.captain?['vehicle_category'] ?? '') == 'cab_suv'))
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Accept Economy / Lower Cab Tiers', style: TextStyle(fontWeight: FontWeight.w800)),
+                subtitle: Text(
+                  (ctrl.captain?['vehicle_category'] == 'cab_suv')
+                      ? 'Also receive Cab AC & Cab Non-AC rides when idle'
+                      : 'Also receive Cab Non-AC (Without AC) rides when idle',
+                ),
+                value: ctrl.allowLowerCabTiers,
+                onChanged: (v) {
+                  ctrl.toggleAllowLowerCabTiers(v);
+                  Navigator.pop(ctx);
+                },
+              ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('Hindi Voice Ride Alert', style: TextStyle(fontWeight: FontWeight.w800)),
@@ -1217,6 +1242,14 @@ class _RequestsPanel extends StatelessWidget {
               final isParcel = r['booking_type'] == 'parcel';
               final fare = r['final_fare'] ?? 0;
               final payText = (r['payment_method'] ?? 'cash').toString().toUpperCase();
+              final rTier = switch ((r['vehicle_category'] ?? '').toString()) {
+                'cab_non_ac' => 'CAB NON-AC',
+                'cab' => 'CAB AC',
+                'cab_suv' => 'CAB SUV',
+                'auto' => 'AUTO',
+                'bike' => 'BIKE',
+                _ => 'E-RICKSHAW',
+              };
               final deadline = ctrl.offerDeadline(r);
               final pickupKm = OsmService.haversineKm(
                 ctrl.currentLocation,
@@ -1251,7 +1284,7 @@ class _RequestsPanel extends StatelessWidget {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  '${idx + 1} Order • ${isParcel ? 'PARCEL' : 'RIDE'}',
+                                  '${idx + 1} Order • ${isParcel ? 'PARCEL' : rTier}',
                                   style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: AppTheme.mutedText),
                                 ),
                                 Text(

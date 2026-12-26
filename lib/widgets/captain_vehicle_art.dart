@@ -73,8 +73,12 @@ class CaptainVehicleArt3D extends StatelessWidget {
         return 'assets/images/service_auto.svg';
       case 'bike':
         return 'assets/images/service_bike.svg';
+      case 'cab_non_ac':
+        return 'assets/images/service_cab_non_ac.svg';
       case 'cab':
         return 'assets/images/service_cab.svg';
+      case 'cab_suv':
+        return 'assets/images/service_cab_suv.svg';
       case 'e_rickshaw':
       default:
         return 'assets/images/service_erickshaw.svg';

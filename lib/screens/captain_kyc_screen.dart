@@ -726,7 +726,9 @@ class _CaptainKycScreenState extends State<CaptainKycScreen> {
                 ('e_rickshaw', 'E-Rickshaw'),
                 ('auto', 'Auto'),
                 ('bike', 'Bike / EV'),
-                ('cab', 'Mini Cab'),
+                ('cab_non_ac', 'Cab Non-AC'),
+                ('cab', 'Cab AC'),
+                ('cab_suv', 'Cab SUV 6-7S'),
               ])
                 GestureDetector(
                   onTap: () => setState(() {
@@ -778,7 +780,9 @@ class _CaptainKycScreenState extends State<CaptainKycScreen> {
             DropdownMenuItem(value: 'e_rickshaw', child: Text('E-Rickshaw (Plate & RC Required)')),
             DropdownMenuItem(value: 'auto', child: Text('Auto Rickshaw')),
             DropdownMenuItem(value: 'bike', child: Text('Bike / Electric Scooter')),
-            DropdownMenuItem(value: 'cab', child: Text('Mini Cab')),
+            DropdownMenuItem(value: 'cab_non_ac', child: Text('Cab Non-AC (4-Seater, Without AC)')),
+            DropdownMenuItem(value: 'cab', child: Text('Cab AC (4-Seater Hatchback / Sedan)')),
+            DropdownMenuItem(value: 'cab_suv', child: Text('Cab SUV (6-7 Seater AC)')),
           ],
           onChanged: (v) => setState(() {
             _vehicleCategory = v ?? 'e_rickshaw';

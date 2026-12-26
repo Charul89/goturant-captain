@@ -241,7 +241,9 @@ class _CaptainEarningsScreenState extends State<CaptainEarningsScreen> {
                     DropdownMenuItem(value: 'e_rickshaw', child: Text('E-Rickshaw')),
                     DropdownMenuItem(value: 'auto', child: Text('Auto Rickshaw')),
                     DropdownMenuItem(value: 'bike', child: Text('Bike / Electric Scooter')),
-                    DropdownMenuItem(value: 'cab', child: Text('Mini Cab')),
+                    DropdownMenuItem(value: 'cab_non_ac', child: Text('Cab Non-AC (4-Seater)')),
+                    DropdownMenuItem(value: 'cab', child: Text('Cab AC (Mini / Sedan)')),
+                    DropdownMenuItem(value: 'cab_suv', child: Text('Cab SUV (6-7 Seater)')),
                   ],
                   onChanged: (v) => setModal(() {
                     category = v ?? 'e_rickshaw';

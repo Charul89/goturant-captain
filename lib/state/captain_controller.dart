@@ -289,6 +289,14 @@ class CaptainController extends ChangeNotifier {
       blockedUntil != null && blockedUntil!.isAfter(DateTime.now());
   String get blockReason => (_captain?['block_reason'] ?? '').toString();
   int get strikeCount => (_captain?['strike_count'] as num? ?? 0).toInt();
+  bool get allowLowerCabTiers => _captain?['allow_lower_cab_tiers'] != false;
+  List<String> get eligibleCategoriesForCaptain {
+    final base = (_captain?['vehicle_category'] ?? 'e_rickshaw').toString();
+    if (!allowLowerCabTiers) return [base];
+    if (base == 'cab') return ['cab', 'cab_non_ac'];
+    if (base == 'cab_suv') return ['cab_suv', 'cab', 'cab_non_ac'];
+    return [base];
+  }
   List<Map<String, dynamic>> get demandZones => _demandZones;
   int get streakRidesCount => (_captain?['streak_rides_count'] as num? ?? 0).toInt();
   int get streakTarget => (_captain?['streak_target'] as num? ?? 10).toInt();
@@ -1076,7 +1084,7 @@ class CaptainController extends ChangeNotifier {
         role: 'captain',
         entityId: _captain!['id'].toString(),
         profileId: _profile!['id'].toString(),
-        vehicleCategory: (_captain!['vehicle_category'] ?? 'e_rickshaw').toString(),
+        vehicleCategory: eligibleCategoriesForCaptain.join(','),
         lat: _currentLocation.latitude,
         lng: _currentLocation.longitude,
         maxRadiusKm: _maxPickupRadiusKm,
@@ -1295,7 +1303,7 @@ class CaptainController extends ChangeNotifier {
             .from('rides')
             .select()
             .eq('status', 'searching')
-            .eq('vehicle_category', cat)
+            .inFilter('vehicle_category', eligibleCategoriesForCaptain)
             .order('created_at', ascending: true);
 
         final homeLat = (_captain?['home_lat'] as num?)?.toDouble();
@@ -1478,6 +1486,15 @@ class CaptainController extends ChangeNotifier {
     }).eq('id', _captain!['id']);
     await refreshCaptainState();
     return null;
+  }
+
+  Future<void> toggleAllowLowerCabTiers(bool enabled) async {
+    if (_captain == null) return;
+    await _db.from('captains').update({
+      'allow_lower_cab_tiers': enabled,
+      'updated_at': DateTime.now().toIso8601String(),
+    }).eq('id', _captain!['id']);
+    await refreshCaptainState();
   }
 
   Future<void> _refreshCurrentGeoDetails({bool force = false}) async {

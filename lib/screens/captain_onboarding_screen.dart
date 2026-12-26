@@ -54,7 +54,9 @@ class _CaptainOnboardingScreenState extends State<CaptainOnboardingScreen> {
         ('bike', 'Bike-Taxi'),
         ('auto', 'Auto'),
         ('e_rickshaw', 'E-Rickshaw'),
-        ('cab', 'Mini Cab'),
+        ('cab_non_ac', 'Cab Non-AC'),
+        ('cab', 'Cab AC'),
+        ('cab_suv', 'Cab SUV (6-7S)'),
       ];
       return GridView.count(
         crossAxisCount: 2,

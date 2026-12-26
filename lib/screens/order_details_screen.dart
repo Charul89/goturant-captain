@@ -30,7 +30,9 @@ class CaptainOrderDetailsScreen extends StatelessWidget {
       'e_rickshaw' => 'E-Rickshaw',
       'auto' => 'Auto',
       'bike' => 'Bike',
-      'cab' => 'Mini Cab',
+      'cab_non_ac' => 'Cab Non-AC',
+      'cab' => 'Cab AC',
+      'cab_suv' => 'Cab SUV',
       _ => 'Auto',
     };
     final status = (ride['status'] ?? 'completed').toString();

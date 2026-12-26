@@ -152,7 +152,8 @@ class GoTurantAlertService : Service() {
         if (isForeground || entityId.isEmpty()) return
 
         val veh = prefs.getString("vehicle_category", "e_rickshaw") ?: "e_rickshaw"
-        val rUrl = "$urlBase/rest/v1/rides?status=eq.searching&vehicle_category=eq.$veh&or=(offered_captain_id.eq.$entityId,offered_captain_id.is.null)&order=created_at.desc&limit=3"
+        val vehFilter = if (veh.contains(",")) "in.($veh)" else "eq.$veh"
+        val rUrl = "$urlBase/rest/v1/rides?status=eq.searching&vehicle_category=$vehFilter&or=(offered_captain_id.eq.$entityId,offered_captain_id.is.null)&order=created_at.desc&limit=3"
         val rArr = httpGetJsonArray(rUrl, anonKey) ?: return
         val capLat = prefs.getFloat("captain_lat", 26.465f).toDouble()
         val capLng = prefs.getFloat("captain_lng", 79.515f).toDouble()
