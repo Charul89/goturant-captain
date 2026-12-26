@@ -219,6 +219,7 @@ class GoTurantAlertService : Service() {
             .setAutoCancel(true)
             .setTimeoutAfter(25000L)
             .setContentIntent(openPi)
+            .setFullScreenIntent(openPi, true)
 
         if (isCaptain) {
             val rejectIntent = Intent(this, GoTurantAlertService::class.java).apply {
@@ -341,9 +342,13 @@ class GoTurantAlertService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL }
 
-        wm.addView(wrapper, params)
-        overlayView = wrapper
-        handler.postDelayed({ removeFloatingBanner() }, 23000L)
+        try {
+            wm.addView(wrapper, params)
+            overlayView = wrapper
+            handler.postDelayed({ removeFloatingBanner() }, 23000L)
+        } catch (_: Exception) {
+            overlayView = null
+        }
     }
 
     private fun handleAcceptAction(rideId: String) {

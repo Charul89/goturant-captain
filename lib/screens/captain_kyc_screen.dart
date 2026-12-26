@@ -4,6 +4,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import '../core/theme/app_theme.dart';
 import '../core/utils/logout_confirm.dart';
+import '../services/osm_service.dart';
 import '../state/captain_controller.dart';
 import '../widgets/captain_vehicle_art.dart';
 
@@ -20,15 +21,24 @@ class _CaptainKycScreenState extends State<CaptainKycScreen> {
 
   // Step 1: Personal Details
   final _nameCtrl = TextEditingController();
+  final _fatherNameCtrl = TextEditingController();
   final _dobCtrl = TextEditingController();
   final _cityCtrl = TextEditingController(text: 'Auraiya');
+  final _villageCtrl = TextEditingController();
+  final _districtCtrl = TextEditingController();
+  final _stateCtrl = TextEditingController(text: 'Uttar Pradesh');
+  final _pincodeCtrl = TextEditingController();
   final _refCtrl = TextEditingController();
   File? _profileFile;
+  bool _detectingLocation = false;
 
-  // Step 2: Identity (Aadhaar)
+  // Step 2: Identity (Aadhaar) & Safe Compliance
   final _aadhaarCtrl = TextEditingController();
+  final _policeStationCtrl = TextEditingController();
   File? _aadhaarFrontFile;
   File? _aadhaarBackFile;
+  File? _pccFile;
+  bool _selfDeclarationAccepted = false;
 
   // Step 3: Driving & Vehicle
   final _dlCtrl = TextEditingController();
@@ -71,14 +81,32 @@ class _CaptainKycScreenState extends State<CaptainKycScreen> {
       if (name.isNotEmpty && _nameCtrl.text.isEmpty) _nameCtrl.text = name;
       if (dob.isNotEmpty && _dobCtrl.text.isEmpty) _dobCtrl.text = dob;
       if (city.isNotEmpty) _cityCtrl.text = city;
+      final father = (cap?['father_name'] ?? '').toString();
+      final ps = (cap?['police_station'] ?? '').toString();
+      final village = (cap?['village_area'] ?? '').toString();
+      final district = (cap?['district'] ?? '').toString();
+      final st = (cap?['state'] ?? '').toString();
+      final pin = (cap?['pincode'] ?? '').toString();
+      if (father.isNotEmpty) _fatherNameCtrl.text = father;
+      if (ps.isNotEmpty) _policeStationCtrl.text = ps;
+      if (village.isNotEmpty) _villageCtrl.text = village;
+      if (district.isNotEmpty) _districtCtrl.text = district;
+      if (st.isNotEmpty) _stateCtrl.text = st;
+      if (pin.isNotEmpty) _pincodeCtrl.text = pin;
     });
   }
 
   @override
   void dispose() {
     _nameCtrl.dispose();
+    _fatherNameCtrl.dispose();
     _dobCtrl.dispose();
     _cityCtrl.dispose();
+    _villageCtrl.dispose();
+    _districtCtrl.dispose();
+    _stateCtrl.dispose();
+    _pincodeCtrl.dispose();
+    _policeStationCtrl.dispose();
     _refCtrl.dispose();
     _aadhaarCtrl.dispose();
     _dlCtrl.dispose();
@@ -210,11 +238,12 @@ class _CaptainKycScreenState extends State<CaptainKycScreen> {
   bool _validateStep() {
     if (_step == 0) {
       if (_nameCtrl.text.trim().isEmpty ||
+          _fatherNameCtrl.text.trim().isEmpty ||
           _dobCtrl.text.trim().isEmpty ||
           _cityCtrl.text.trim().isEmpty ||
           _profileFile == null) {
         setState(() => _error =
-            'Please fill Full Name, Date of Birth, City & upload your Photo.');
+            'Please fill Full Name, Father Name, Date of Birth, City & upload your Photo.');
         return false;
       }
     } else if (_step == 1) {
@@ -224,6 +253,11 @@ class _CaptainKycScreenState extends State<CaptainKycScreen> {
           _aadhaarBackFile == null) {
         setState(() => _error =
             'Upload Aadhaar Front & Back photos and enter valid 12-digit Aadhaar number.');
+        return false;
+      }
+      if (!_selfDeclarationAccepted) {
+        setState(() => _error =
+            'Please tick the Self-Declaration checkbox to continue.');
         return false;
       }
     } else if (_step == 2) {
@@ -277,8 +311,15 @@ class _CaptainKycScreenState extends State<CaptainKycScreen> {
     });
     final err = await context.read<CaptainController>().submitKycDocuments(
           fullName: _nameCtrl.text,
+          fatherName: _fatherNameCtrl.text,
+          policeStation: _policeStationCtrl.text,
           dob: _dobCtrl.text,
           city: _cityCtrl.text,
+          villageArea: _villageCtrl.text,
+          district: _districtCtrl.text,
+          state: _stateCtrl.text,
+          pincode: _pincodeCtrl.text,
+          selfDeclarationAccepted: _selfDeclarationAccepted,
           vehicleCategory: _vehicleCategory,
           vehicleModel: _modelCtrl.text,
           vehicleNumber: _numberCtrl.text,
@@ -301,6 +342,7 @@ class _CaptainKycScreenState extends State<CaptainKycScreen> {
           dlBackFile: _dlBackFile,
           rcFrontFile: _rcFrontFile,
           rcBackFile: _rcBackFile,
+          pccFile: _pccFile,
           vehicleFile: _vehicleFile!,
         );
     if (!mounted) return;
@@ -447,6 +489,15 @@ class _CaptainKycScreenState extends State<CaptainKycScreen> {
           decoration: const InputDecoration(hintText: 'Eg: Rahul Kumar'),
         ),
         const SizedBox(height: 12),
+        const Text("Father's / Guardian Name *",
+            style: TextStyle(fontWeight: FontWeight.w800)),
+        const SizedBox(height: 6),
+        TextField(
+          controller: _fatherNameCtrl,
+          textCapitalization: TextCapitalization.words,
+          decoration: const InputDecoration(hintText: 'Eg: Suresh Kumar'),
+        ),
+        const SizedBox(height: 12),
         const Text('Verified Mobile Number',
             style: TextStyle(fontWeight: FontWeight.w800)),
         const SizedBox(height: 6),
@@ -480,12 +531,70 @@ class _CaptainKycScreenState extends State<CaptainKycScreen> {
           ),
         ),
         const SizedBox(height: 12),
-        const Text('Operating City',
-            style: TextStyle(fontWeight: FontWeight.w800)),
+        Row(
+          children: [
+            const Expanded(
+              child: Text('Operating City, Village & State',
+                  style: TextStyle(fontWeight: FontWeight.w800)),
+            ),
+            TextButton.icon(
+              onPressed: _detectingLocation
+                  ? null
+                  : () async {
+                      setState(() => _detectingLocation = true);
+                      final ctrl = context.read<CaptainController>();
+                      final geo = await OsmService.reverseGeocodeDetails(ctrl.currentLocation);
+                      if (!mounted) return;
+                      setState(() {
+                        _detectingLocation = false;
+                        if ((geo['city'] ?? '').isNotEmpty) _cityCtrl.text = geo['city']!;
+                        if ((geo['villageArea'] ?? '').isNotEmpty) _villageCtrl.text = geo['villageArea']!;
+                        if ((geo['district'] ?? '').isNotEmpty) _districtCtrl.text = geo['district']!;
+                        if ((geo['state'] ?? '').isNotEmpty) _stateCtrl.text = geo['state']!;
+                        if ((geo['pincode'] ?? '').isNotEmpty) _pincodeCtrl.text = geo['pincode']!;
+                      });
+                    },
+              icon: _detectingLocation
+                  ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.my_location, size: 16),
+              label: const Text('Auto GPS'),
+            ),
+          ],
+        ),
         const SizedBox(height: 6),
         TextField(
           controller: _cityCtrl,
-          decoration: const InputDecoration(hintText: 'Eg: Auraiya'),
+          decoration: const InputDecoration(labelText: 'City / Town *', hintText: 'Eg: Auraiya'),
+        ),
+        const SizedBox(height: 10),
+        TextField(
+          controller: _villageCtrl,
+          decoration: const InputDecoration(labelText: 'Village / Ward / Mohalla', hintText: 'Eg: Faridapur / Dibiyapur'),
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _districtCtrl,
+                decoration: const InputDecoration(labelText: 'District', hintText: 'Eg: Kanpur Dehat'),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: TextField(
+                controller: _pincodeCtrl,
+                keyboardType: TextInputType.number,
+                maxLength: 6,
+                decoration: const InputDecoration(labelText: 'Pincode', counterText: ''),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        TextField(
+          controller: _stateCtrl,
+          decoration: const InputDecoration(labelText: 'State', hintText: 'Eg: Uttar Pradesh'),
         ),
       ],
     );
@@ -527,6 +636,44 @@ class _CaptainKycScreenState extends State<CaptainKycScreen> {
         const Text(
           'Eg: 541298761234\nSpecial characters are not allowed',
           style: TextStyle(fontSize: 12, color: AppTheme.mutedText),
+        ),
+        const Divider(height: 28),
+        const Text('Police Station & Optional PCC Badge',
+            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900)),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _policeStationCtrl,
+          decoration: const InputDecoration(
+            labelText: 'Nearest Police Station / Thana (Optional)',
+            hintText: 'Eg: Thana Akbarpur',
+          ),
+        ),
+        const SizedBox(height: 12),
+        _DocUploadCard(
+          title: 'Police Verification / PCC Certificate (Optional)',
+          subtitle: 'Upload PCC for Verified Safety Badge & faster priority onboarding.',
+          file: _pccFile,
+          primaryButton: false,
+          onTap: () => _pickPhoto((f) => _pccFile = f),
+        ),
+        const SizedBox(height: 14),
+        Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: AppTheme.primaryYellow.withAlpha(30),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: AppTheme.primaryYellowDark),
+          ),
+          child: CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            value: _selfDeclarationAccepted,
+            onChanged: (v) => setState(() => _selfDeclarationAccepted = v ?? false),
+            title: const Text(
+              'Self-Declaration: I confirm all documents are genuine, I possess a valid driving record, and have no disqualifying criminal conviction.',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+            ),
+          ),
         ),
       ],
     );

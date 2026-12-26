@@ -132,6 +132,14 @@ class CaptainController extends ChangeNotifier {
   bool _hindiVoiceEnabled = true;
   String _lastRechargeOrderRef = '';
   String _lastBroadcastIso = '';
+  bool _aiAssistantEnabled = true;
+  bool _autoVerifyingRecharge = false;
+  List<Map<String, dynamic>> _serviceRegions = [];
+  List<Map<String, dynamic>> _pendingOnlineRecharges = [];
+  Map<String, String> _currentGeoDetails = {};
+  DateTime? _lastGeoLookupAt;
+  DateTime? _arrivingStartedAt;
+  String _arrivingTripId = '';
 
   LatLng _currentLocation = const LatLng(26.4650, 79.5150);
   List<Map<String, dynamic>> _pendingRides = [];
@@ -221,6 +229,31 @@ class CaptainController extends ChangeNotifier {
   double get maxPickupRadiusKm => _maxPickupRadiusKm;
   bool get hindiVoiceEnabled => _hindiVoiceEnabled;
   String get lastRechargeOrderRef => _lastRechargeOrderRef;
+  bool get aiAssistantEnabled => _aiAssistantEnabled;
+  List<Map<String, dynamic>> get serviceRegions => _serviceRegions;
+  List<Map<String, dynamic>> get pendingOnlineRecharges => _pendingOnlineRecharges;
+  Map<String, String> get currentGeoDetails => _currentGeoDetails;
+  DateTime? get arrivingStartedAt => _arrivingStartedAt;
+  int get todayCompletedRides {
+    final now = DateTime.now();
+    return _rideHistory.where((r) {
+      if ((r['status'] ?? '') != 'completed') return false;
+      final dt = DateTime.tryParse((r['completed_at'] ?? r['created_at'] ?? '').toString())?.toLocal();
+      return dt != null && dt.year == now.year && dt.month == now.month && dt.day == now.day;
+    }).length;
+  }
+  int get todayEarnings {
+    final now = DateTime.now();
+    var sum = 0;
+    for (final r in _rideHistory) {
+      if ((r['status'] ?? '') != 'completed') continue;
+      final dt = DateTime.tryParse((r['completed_at'] ?? r['created_at'] ?? '').toString())?.toLocal();
+      if (dt != null && dt.year == now.year && dt.month == now.month && dt.day == now.day) {
+        sum += (r['final_fare'] as num? ?? 0).toInt();
+      }
+    }
+    return sum;
+  }
   List<Map<String, dynamic>> get incentiveTxns => _incentiveTxns;
   List<Map<String, dynamic>> get demandZones => _demandZones;
   int get streakRidesCount => (_captain?['streak_rides_count'] as num? ?? 0).toInt();
@@ -287,6 +320,7 @@ class CaptainController extends ChangeNotifier {
       _isDark = prefs.getBool('cap_dark') ?? false;
       _seenOnboarding = prefs.getBool('cap_seen_onboarding') ?? false;
       _hindiVoiceEnabled = prefs.getBool('cap_hindi_voice') ?? true;
+      _lastRechargeOrderRef = prefs.getString('cap_last_recharge_ref') ?? '';
 
       NativeBridgeService.registerAcceptCallback((rideId) async {
         await acceptRide(rideId);
@@ -312,6 +346,8 @@ class CaptainController extends ChangeNotifier {
           if (_profile != null) {
             await refreshCaptainState();
             _startSyncLoop();
+            unawaited(_refreshCurrentGeoDetails());
+            unawaited(autoVerifyPendingRecharges());
             final pendingAccept = await NativeBridgeService.consumePendingAcceptRideId();
             if (pendingAccept.isNotEmpty) {
               await acceptRide(pendingAccept);
@@ -685,6 +721,13 @@ class CaptainController extends ChangeNotifier {
     required String fullName,
     required String dob,
     required String city,
+    String fatherName = '',
+    String policeStation = '',
+    String district = '',
+    String state = '',
+    String villageArea = '',
+    String pincode = '',
+    bool selfDeclarationAccepted = true,
     required String vehicleCategory,
     required String vehicleModel,
     required String vehicleNumber,
@@ -707,6 +750,7 @@ class CaptainController extends ChangeNotifier {
     File? dlBackFile,
     File? rcFrontFile,
     File? rcBackFile,
+    File? pccFile,
     required File vehicleFile,
   }) async {
     if (_profile == null) return 'Login required.';
@@ -719,6 +763,11 @@ class CaptainController extends ChangeNotifier {
         'full_name': fullName.trim(),
         'role': 'captain',
         'onboarding_stage': 'kyc_submitted',
+        if (state.trim().isNotEmpty) 'state': state.trim(),
+        if (district.trim().isNotEmpty) 'district': district.trim(),
+        if (city.trim().isNotEmpty) 'city': city.trim(),
+        if (villageArea.trim().isNotEmpty) 'village_area': villageArea.trim(),
+        if (pincode.trim().isNotEmpty) 'pincode': pincode.trim(),
         if (cleanRef.isNotEmpty && cleanRef != myReferralCode.toUpperCase())
           'referred_by_code': cleanRef,
       }).eq('id', _profile!['id']);
@@ -743,6 +792,9 @@ class CaptainController extends ChangeNotifier {
       final rcBackUrl = rcBackFile != null
           ? await _uploadKycFile('$pid/rc_back_$ts.jpg', rcBackFile)
           : '';
+      final pccUrl = pccFile != null
+          ? await _uploadKycFile('$pid/pcc_$ts.jpg', pccFile)
+          : '';
       final vehUrl = await _uploadKycFile('$pid/vehicle_$ts.jpg', vehicleFile);
 
       await _db.from('captains').upsert({
@@ -755,6 +807,16 @@ class CaptainController extends ChangeNotifier {
         'is_low_speed_ev': isLowSpeedEv,
         'chassis_number': chassisNumber.trim().toUpperCase(),
         'city': city.trim(),
+        'state': state.trim(),
+        'district': district.trim(),
+        'village_area': villageArea.trim(),
+        'pincode': pincode.trim(),
+        'father_name': fatherName.trim(),
+        'police_station': policeStation.trim(),
+        'pcc_doc_url': pccUrl,
+        'self_declaration_accepted': selfDeclarationAccepted,
+        'self_declaration_at': DateTime.now().toIso8601String(),
+        'bgv_status': pccUrl.isNotEmpty ? 'pcc_submitted' : 'self_declared',
         'aadhaar_number': aadhaarNumber.trim(),
         'dl_number': dlNumber.trim().toUpperCase(),
         'rc_number': isLowSpeedEv ? '' : rcNumber.trim().toUpperCase(),
@@ -919,7 +981,30 @@ class CaptainController extends ChangeNotifier {
       _maxSurgeMultiplier =
           (settings['max_surge_multiplier'] as num? ?? 1.5).toDouble();
       _mapplsEnabled = settings['mappls_enabled'] == true;
+      _aiAssistantEnabled = settings['ai_assistant_enabled'] != false;
     }
+
+    try {
+      final regRows = await _db
+          .from('service_regions')
+          .select()
+          .eq('active', true);
+      _serviceRegions = List<Map<String, dynamic>>.from(regRows as List);
+    } catch (_) {}
+
+    try {
+      final since = DateTime.now().subtract(const Duration(hours: 24)).toIso8601String();
+      final txRows = await _db
+          .from('payment_transactions')
+          .select()
+          .eq('profile_id', _profile!['id'])
+          .eq('purpose', 'captain_wallet_recharge')
+          .eq('status', 'created')
+          .gte('created_at', since)
+          .order('created_at', ascending: false)
+          .limit(5);
+      _pendingOnlineRecharges = List<Map<String, dynamic>>.from(txRows as List);
+    } catch (_) {}
 
     if (_captain != null) {
       try {
@@ -1029,6 +1114,7 @@ class CaptainController extends ChangeNotifier {
       await _updateLiveGps();
       await _refreshRidesAndPayouts();
       await _checkBroadcastNotifications();
+      unawaited(_refreshCurrentGeoDetails());
     });
   }
 
@@ -1108,6 +1194,17 @@ class CaptainController extends ChangeNotifier {
     if ((activeRows as List).isNotEmpty) {
       _activeTrip = activeRows.first as Map<String, dynamic>;
       _pendingRides = [];
+      final tripId = _activeTrip!['id'].toString();
+      final tripStatus = (_activeTrip!['status'] ?? '').toString();
+      if (tripStatus == 'arriving') {
+        if (_arrivingTripId != tripId) {
+          _arrivingTripId = tripId;
+          _arrivingStartedAt = DateTime.now();
+        }
+      } else {
+        _arrivingTripId = '';
+        _arrivingStartedAt = null;
+      }
       if (_activeTrip!['status'] == 'started' &&
           _trackedRideId != _activeTrip!['id'].toString()) {
         _trackedRideId = _activeTrip!['id'].toString();
@@ -1131,6 +1228,8 @@ class CaptainController extends ChangeNotifier {
       );
     } else {
       _activeTrip = null;
+      _arrivingTripId = '';
+      _arrivingStartedAt = null;
       _navRoute = [];
       if (_captain != null && _captain!['duty_status'] == 'on_ride') {
         try {
@@ -1326,6 +1425,88 @@ class CaptainController extends ChangeNotifier {
     return null;
   }
 
+  Future<void> _refreshCurrentGeoDetails({bool force = false}) async {
+    final now = DateTime.now();
+    if (!force &&
+        _lastGeoLookupAt != null &&
+        now.difference(_lastGeoLookupAt!).inSeconds < 120) {
+      return;
+    }
+    _lastGeoLookupAt = now;
+    try {
+      final geo = await OsmService.reverseGeocodeDetails(_currentLocation);
+      if ((geo['state'] ?? '').isNotEmpty || (geo['city'] ?? '').isNotEmpty) {
+        _currentGeoDetails = geo;
+        if (_captain != null) {
+          unawaited(_db.from('captains').update({
+            if ((geo['state'] ?? '').isNotEmpty) 'state': geo['state'],
+            if ((geo['district'] ?? '').isNotEmpty) 'district': geo['district'],
+            if ((geo['villageArea'] ?? '').isNotEmpty) 'village_area': geo['villageArea'],
+            if ((geo['pincode'] ?? '').isNotEmpty) 'pincode': geo['pincode'],
+          }).eq('id', _captain!['id']));
+        }
+        if (_profile != null) {
+          unawaited(_db.from('profiles').update({
+            if ((geo['state'] ?? '').isNotEmpty) 'state': geo['state'],
+            if ((geo['district'] ?? '').isNotEmpty) 'district': geo['district'],
+            if ((geo['city'] ?? '').isNotEmpty) 'city': geo['city'],
+            if ((geo['villageArea'] ?? '').isNotEmpty) 'village_area': geo['villageArea'],
+            if ((geo['pincode'] ?? '').isNotEmpty) 'pincode': geo['pincode'],
+          }).eq('id', _profile!['id']));
+        }
+      }
+    } catch (_) {}
+  }
+
+  /// Checks whether coordinates or regional fields match a government/admin ban rule.
+  String? checkLocationRestriction(
+    double lat,
+    double lng, {
+    Map<String, String>? geoDetails,
+  }) {
+    final g = geoDetails ?? _currentGeoDetails;
+    final state = (g['state'] ?? (_captain?['state'] ?? '')).toString().trim().toLowerCase();
+    final district = (g['district'] ?? (_captain?['district'] ?? '')).toString().trim().toLowerCase();
+    final city = (g['city'] ?? (_captain?['city'] ?? '')).toString().trim().toLowerCase();
+    final village = (g['villageArea'] ?? (_captain?['village_area'] ?? '')).toString().trim().toLowerCase();
+    final pincode = (g['pincode'] ?? (_captain?['pincode'] ?? '')).toString().trim().toLowerCase();
+
+    for (final rule in _serviceRegions) {
+      if (rule['active'] == false || rule['is_allowed'] != false) continue;
+      final appliesTo = (rule['applies_to'] ?? 'all').toString().toLowerCase();
+      if (appliesTo != 'all' && appliesTo != 'captain') continue;
+
+      final rLat = (rule['lat'] as num?)?.toDouble();
+      final rLng = (rule['lng'] as num?)?.toDouble();
+      final rKm = (rule['radius_km'] as num?)?.toDouble();
+      bool matched = false;
+      if (rLat != null && rLng != null && rKm != null && rKm > 0) {
+        if (OsmService.haversineKm(LatLng(lat, lng), LatLng(rLat, rLng)) <= rKm) {
+          matched = true;
+        }
+      }
+      final rPin = (rule['pincode'] ?? '').toString().trim().toLowerCase();
+      final rVil = (rule['village_area'] ?? '').toString().trim().toLowerCase();
+      final rCity = (rule['city'] ?? '').toString().trim().toLowerCase();
+      final rDist = (rule['district'] ?? '').toString().trim().toLowerCase();
+      final rState = (rule['state'] ?? '').toString().trim().toLowerCase();
+
+      if (!matched && rPin.isNotEmpty && pincode == rPin) matched = true;
+      if (!matched && rVil.isNotEmpty && (village == rVil || village.contains(rVil))) matched = true;
+      if (!matched && rCity.isNotEmpty && (city == rCity || village == rCity || district == rCity)) matched = true;
+      if (!matched && rDist.isNotEmpty && district == rDist) matched = true;
+      if (!matched && rState.isNotEmpty && state == rState) matched = true;
+
+      if (matched) {
+        final reason = (rule['ban_reason'] ?? '').toString().trim();
+        return reason.isNotEmpty
+            ? reason
+            : 'GoTurant operations are temporarily suspended in this area.';
+      }
+    }
+    return null;
+  }
+
   /// Toggles ON DUTY (free) <-> OFFLINE. Allows duty from ₹0 down to -creditLimit unless Daily Pass active.
   Future<String?> toggleDuty(bool goOnline) async {
     if (_captain == null) return 'Complete your profile verification first.';
@@ -1333,6 +1514,14 @@ class CaptainController extends ChangeNotifier {
     if (_activeTrip != null) return 'Finish your active trip before going offline.';
 
     if (goOnline) {
+      await _refreshCurrentGeoDetails(force: _currentGeoDetails.isEmpty);
+      final banMsg = checkLocationRestriction(
+        _currentLocation.latitude,
+        _currentLocation.longitude,
+      );
+      if (banMsg != null) {
+        return 'Service Restricted in Area: $banMsg';
+      }
       final wallet = (_captain!['prepaid_wallet'] as num? ?? 0).toInt();
       if (wallet < -_creditLimit && !_hasActiveDailyPass()) {
         return 'Credit limit exceeded (Wallet: ₹$wallet, Limit: -₹$_creditLimit). Recharge via UPI or activate Daily Pass to go ON DUTY.';
@@ -1639,6 +1828,8 @@ class CaptainController extends ChangeNotifier {
       final map = res.data is Map ? Map<String, dynamic>.from(res.data as Map) : null;
       if (map != null && map['ok'] == true && map['payment_url'] != null) {
         _lastRechargeOrderRef = (map['order_ref'] ?? '').toString();
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('cap_last_recharge_ref', _lastRechargeOrderRef);
         notifyListeners();
         final uri = Uri.tryParse(map['payment_url'].toString());
         if (uri != null) {
@@ -1658,20 +1849,77 @@ class CaptainController extends ChangeNotifier {
     }
   }
 
-  Future<bool> verifyWalletRecharge() async {
-    if (_lastRechargeOrderRef.isEmpty) return false;
+  Future<bool> verifyWalletRecharge({String? orderRef}) async {
+    final targetRef = (orderRef ?? _lastRechargeOrderRef).trim();
+    if (targetRef.isEmpty) return false;
     try {
       final res = await _db.functions.invoke('verify-payment-order', body: {
-        'order_ref': _lastRechargeOrderRef,
+        'order_ref': targetRef,
       });
       final map = res.data is Map ? Map<String, dynamic>.from(res.data as Map) : null;
       if (map?['paid'] == true) {
-        _lastRechargeOrderRef = '';
+        if (targetRef == _lastRechargeOrderRef) {
+          _lastRechargeOrderRef = '';
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.remove('cap_last_recharge_ref');
+        }
         await refreshCaptainState();
         return true;
       }
     } catch (_) {}
     return false;
+  }
+
+  Future<int> autoVerifyPendingRecharges() async {
+    if (_profile == null || !_backendConfigured || _autoVerifyingRecharge) return 0;
+    _autoVerifyingRecharge = true;
+    int credited = 0;
+    try {
+      final refs = <String>{};
+      if (_lastRechargeOrderRef.isNotEmpty) refs.add(_lastRechargeOrderRef);
+      for (final tx in _pendingOnlineRecharges) {
+        final ref = (tx['order_ref'] ?? '').toString().trim();
+        if (ref.isNotEmpty) refs.add(ref);
+      }
+      for (final ref in refs.take(4)) {
+        final ok = await verifyWalletRecharge(orderRef: ref);
+        if (ok) credited++;
+      }
+    } finally {
+      _autoVerifyingRecharge = false;
+    }
+    return credited;
+  }
+
+  Future<void> onAppResumed() async {
+    await NativeBridgeService.setAppInForeground(true);
+    if (_profile == null || !_backendConfigured) return;
+    await refreshCaptainState();
+    await autoVerifyPendingRecharges();
+  }
+
+  Future<String> askAiAssistant(String message) async {
+    if (_profile == null) return 'Please login first to use GoTurant AI.';
+    try {
+      final res = await _db.functions.invoke('ai-assistant', body: {
+        'role': 'captain',
+        'message': message,
+        'profile_id': _profile!['id'],
+        'captain_id': _captain?['id'],
+        'lat': _currentLocation.latitude,
+        'lng': _currentLocation.longitude,
+        'city': _currentGeoDetails['city'] ?? (_captain?['city'] ?? ''),
+      });
+      final map = res.data is Map ? Map<String, dynamic>.from(res.data as Map) : null;
+      final reply = (map?['reply'] ?? '').toString().trim();
+      if (map?['wallet_synced'] == true) {
+        unawaited(refreshCaptainState());
+      }
+      if (reply.isNotEmpty) return reply;
+      return 'Could not get a response right now. Please try again.';
+    } catch (_) {
+      return 'Network busy. Please check internet connection and retry.';
+    }
   }
 
   Future<String?> submitSupportTicket({

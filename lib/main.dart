@@ -11,6 +11,7 @@ import 'screens/captain_login_screen.dart';
 import 'screens/captain_onboarding_screen.dart';
 import 'services/native_bridge_service.dart';
 import 'state/captain_controller.dart';
+import 'widgets/ai_assistant_sheet.dart';
 import 'widgets/captain_vehicle_art.dart';
 import 'widgets/ota_update_dialog.dart';
 
@@ -65,7 +66,15 @@ class _CaptainGateState extends State<_CaptainGate> with WidgetsBindingObserver 
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    NativeBridgeService.setAppInForeground(state == AppLifecycleState.resumed);
+    if (state == AppLifecycleState.resumed) {
+      try {
+        context.read<CaptainController>().onAppResumed();
+      } catch (_) {
+        NativeBridgeService.setAppInForeground(true);
+      }
+    } else {
+      NativeBridgeService.setAppInForeground(false);
+    }
   }
 
   @override
@@ -199,6 +208,15 @@ class _CaptainGateState extends State<_CaptainGate> with WidgetsBindingObserver 
           ],
         ),
         actions: [
+          if (ctrl.aiAssistantEnabled)
+            IconButton(
+              onPressed: () => CaptainAiAssistantSheet.open(context),
+              tooltip: 'GoTurant AI Assistant',
+              icon: Icon(
+                Icons.auto_awesome,
+                color: ctrl.isDark ? AppTheme.primaryYellow : AppTheme.charcoal,
+              ),
+            ),
           IconButton(
             onPressed: ctrl.toggleTheme,
             tooltip: ctrl.isDark ? 'White Mode' : 'Dark Mode',

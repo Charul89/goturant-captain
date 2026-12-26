@@ -30,6 +30,23 @@ class _CaptainEarningsScreenState extends State<CaptainEarningsScreen> {
   bool _verifyingRecharge = false;
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      final ctrl = context.read<CaptainController>();
+      final credited = await ctrl.autoVerifyPendingRecharges();
+      if (credited > 0 && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Pending recharge verified! Wallet balance credited.'),
+          ),
+        );
+      }
+    });
+  }
+
+  @override
   void dispose() {
     _withdrawCtrl.dispose();
     _customRechargeCtrl.dispose();
@@ -397,7 +414,8 @@ class _CaptainEarningsScreenState extends State<CaptainEarningsScreen> {
 
   Future<void> _verifyRecharge(CaptainController ctrl) async {
     setState(() => _verifyingRecharge = true);
-    final ok = await ctrl.verifyWalletRecharge();
+    final credited = await ctrl.autoVerifyPendingRecharges();
+    final ok = credited > 0 || await ctrl.verifyWalletRecharge();
     if (!mounted) return;
     setState(() => _verifyingRecharge = false);
     ScaffoldMessenger.of(context).showSnackBar(
@@ -903,7 +921,7 @@ class _CaptainEarningsScreenState extends State<CaptainEarningsScreen> {
                       style: TextStyle(color: Colors.amberAccent, fontSize: 11),
                     ),
                   ],
-                  if (ctrl.lastRechargeOrderRef.isNotEmpty) ...[
+                  if (ctrl.lastRechargeOrderRef.isNotEmpty || ctrl.pendingOnlineRecharges.isNotEmpty) ...[
                     const SizedBox(height: 8),
                     SizedBox(
                       width: double.infinity,
@@ -914,7 +932,11 @@ class _CaptainEarningsScreenState extends State<CaptainEarningsScreen> {
                         ),
                         onPressed: _verifyingRecharge ? null : () => _verifyRecharge(ctrl),
                         icon: const Icon(Icons.verified_outlined, size: 16),
-                        label: Text(_verifyingRecharge ? 'Checking...' : 'Verify Recharge Status'),
+                        label: Text(
+                          _verifyingRecharge
+                              ? 'Checking Payment Gateway...'
+                              : 'Verify Pending Recharge (${ctrl.pendingOnlineRecharges.isNotEmpty ? ctrl.pendingOnlineRecharges.length : 1})',
+                        ),
                       ),
                     ),
                   ],

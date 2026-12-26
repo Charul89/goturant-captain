@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -9,7 +10,9 @@ import '../core/theme/app_theme.dart';
 import '../services/native_bridge_service.dart';
 import '../services/osm_service.dart';
 import '../state/captain_controller.dart';
+import '../widgets/ai_assistant_sheet.dart';
 import '../widgets/captain_vehicle_art.dart';
+import '../widgets/slide_action_button.dart';
 
 class CaptainHomeScreen extends StatefulWidget {
   const CaptainHomeScreen({super.key});
@@ -18,8 +21,202 @@ class CaptainHomeScreen extends StatefulWidget {
   State<CaptainHomeScreen> createState() => _CaptainHomeScreenState();
 }
 
-class _CaptainHomeScreenState extends State<CaptainHomeScreen> {
+class _CaptainHomeScreenState extends State<CaptainHomeScreen>
+    with WidgetsBindingObserver {
   final MapController _mapController = MapController();
+  bool _hasOverlay = true;
+  bool _canFullScreen = true;
+  String _shownCallDialogRideId = '';
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _checkAlertReadiness();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _checkAlertReadiness();
+    }
+  }
+
+  Future<void> _checkAlertReadiness() async {
+    final ov = await NativeBridgeService.hasOverlayPermission();
+    final fs = await NativeBridgeService.canUseFullScreenIntent();
+    if (!mounted) return;
+    setState(() {
+      _hasOverlay = ov;
+      _canFullScreen = fs;
+    });
+  }
+
+  void _maybeShowIncomingRideDialog(
+      BuildContext context, CaptainController ctrl) {
+    if (!ctrl.isOnDutyFree || ctrl.activeTrip != null) {
+      _shownCallDialogRideId = '';
+      return;
+    }
+    if (ctrl.pendingRides.isEmpty) {
+      _shownCallDialogRideId = '';
+      return;
+    }
+    final top = ctrl.pendingRides.first;
+    final topId = (top['id'] ?? '').toString();
+    if (topId.isEmpty || topId == _shownCallDialogRideId) return;
+    _shownCallDialogRideId = topId;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final pickupKm = OsmService.haversineKm(
+        ctrl.currentLocation,
+        LatLng(
+          (top['pickup_lat'] as num).toDouble(),
+          (top['pickup_lng'] as num).toDouble(),
+        ),
+      );
+      showDialog(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => Consumer<CaptainController>(
+          builder: (_, liveCtrl, __) {
+            final stillWaiting = liveCtrl.pendingRides
+                .any((r) => (r['id'] ?? '').toString() == topId);
+            if (!stillWaiting || liveCtrl.activeTrip != null) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (ctx.mounted && Navigator.of(ctx).canPop()) {
+                  Navigator.of(ctx).pop();
+                }
+              });
+            }
+            final isParcel = top['booking_type'] == 'parcel';
+            return AlertDialog(
+              backgroundColor: const Color(0xFF18181B),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(22),
+                side: const BorderSide(color: AppTheme.primaryYellow, width: 2),
+              ),
+              title: Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: AppTheme.primaryYellow,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Icon(
+                      isParcel ? Icons.inventory_2 : Icons.directions_bike,
+                      color: AppTheme.charcoal,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          isParcel ? 'NEW PARCEL ORDER' : 'NEW RIDE REQUEST',
+                          style: const TextStyle(
+                            color: AppTheme.primaryYellow,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                        Text(
+                          '₹${top['final_fare']} • ${top['distance_km']} km trip',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 18,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: liveCtrl.stopRideAlertSound,
+                    icon: const Icon(Icons.volume_off, color: Colors.white70),
+                    tooltip: 'Mute alert',
+                  ),
+                ],
+              ),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: AppTheme.ecoGreen.withAlpha(45),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      'Pickup is $pickupKm km from your current location',
+                      style: const TextStyle(
+                        color: Color(0xFF86EFAC),
+                        fontWeight: FontWeight.w800,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    'Pickup: ${top['pickup_name']}',
+                    style: const TextStyle(
+                        color: Colors.white, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Drop: ${top['drop_name']}',
+                    style: const TextStyle(
+                        color: Color(0xFFD4D4D8), fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 14),
+                  SlideActionButton(
+                    label: 'Slide to Accept • ₹${top['final_fare']}',
+                    trackColor: AppTheme.ecoGreen,
+                    onCompleted: () async {
+                      final err = await liveCtrl.acceptRide(topId);
+                      if (ctx.mounted && Navigator.of(ctx).canPop()) {
+                        Navigator.of(ctx).pop();
+                      }
+                      if (err != null && context.mounted) {
+                        ScaffoldMessenger.of(context)
+                            .showSnackBar(SnackBar(content: Text(err)));
+                      }
+                    },
+                  ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () {
+                    liveCtrl.rejectRide(topId);
+                    if (ctx.mounted && Navigator.of(ctx).canPop()) {
+                      Navigator.of(ctx).pop();
+                    }
+                  },
+                  child: const Text(
+                    'Reject Order',
+                    style: TextStyle(
+                        color: Color(0xFFFCA5A5), fontWeight: FontWeight.w800),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      );
+    });
+  }
 
   void _openStreakAndControlsSheet(BuildContext context, CaptainController ctrl) async {
     final hasOverlay = await NativeBridgeService.hasOverlayPermission();
@@ -212,6 +409,7 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen> {
     final activeTrip = ctrl.activeTrip;
     final cap = ctrl.captain;
     final vehicleCategory = (cap?['vehicle_category'] ?? 'e_rickshaw').toString();
+    _maybeShowIncomingRideDialog(context, ctrl);
 
     final markers = <Marker>[
       Marker(
@@ -335,6 +533,40 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen> {
         ),
 
         // Duty & Availability Bar + GPS Check
+        if (!_hasOverlay || !_canFullScreen)
+          Container(
+            width: double.infinity,
+            color: const Color(0xFFFEF3C7),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            child: Row(
+              children: [
+                const Icon(Icons.notifications_active_outlined,
+                    size: 18, color: Color(0xFFB45309)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    !_hasOverlay
+                        ? 'Allow "Display over other apps" so call-style ride popups appear even when screen is busy.'
+                        : 'Allow Full-Screen Ride Alerts so locked-screen ride calls pop up reliably.',
+                    style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF78350F)),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () {
+                    if (!_hasOverlay) {
+                      NativeBridgeService.requestOverlayPermission();
+                    } else {
+                      NativeBridgeService.openFullScreenIntentSettings();
+                    }
+                  },
+                  child: const Text('Enable'),
+                ),
+              ],
+            ),
+          ),
         if (ctrl.gpsDisabled)
           Container(
             width: double.infinity,
@@ -438,10 +670,10 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen> {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        '${ctrl.streakRidesCount}/${ctrl.streakTarget} Completed Orders  •  Know more →',
+                        'Today: ₹${ctrl.todayEarnings} (${ctrl.todayCompletedRides} rides)  •  Streak ${ctrl.streakRidesCount}/${ctrl.streakTarget} →',
                         style: const TextStyle(
                           color: Colors.white,
-                          fontSize: 14,
+                          fontSize: 13.5,
                           fontWeight: FontWeight.w900,
                         ),
                       ),
@@ -572,6 +804,18 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen> {
                         ),
                         onPressed: () => _focusBestPickup(context, ctrl),
                       ),
+                      if (ctrl.aiAssistantEnabled) ...[
+                        const SizedBox(width: 8),
+                        ActionChip(
+                          avatar: const Icon(Icons.auto_awesome, size: 16, color: AppTheme.primaryYellow),
+                          backgroundColor: AppTheme.charcoal,
+                          label: const Text(
+                            'Ask AI',
+                            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12, color: AppTheme.primaryYellow),
+                          ),
+                          onPressed: () => CaptainAiAssistantSheet.open(context),
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -754,12 +998,10 @@ class _RequestsPanel extends StatelessWidget {
                           const SizedBox(width: 10),
                           Expanded(
                             flex: 2,
-                            child: ElevatedButton.icon(
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: AppTheme.ecoGreen,
-                                foregroundColor: Colors.white,
-                              ),
-                              onPressed: () async {
+                            child: SlideActionButton(
+                              label: 'Slide to Accept',
+                              trackColor: AppTheme.ecoGreen,
+                              onCompleted: () async {
                                 final err =
                                     await ctrl.acceptRide(r['id'].toString());
                                 if (err != null && context.mounted) {
@@ -767,8 +1009,6 @@ class _RequestsPanel extends StatelessWidget {
                                       .showSnackBar(SnackBar(content: Text(err)));
                                 }
                               },
-                              icon: const Icon(Icons.check, size: 18),
-                              label: const Text('Accept Ride'),
                             ),
                           ),
                         ],
@@ -909,6 +1149,10 @@ class _ActiveTripPanel extends StatelessWidget {
               ),
             ),
           ],
+          if (status == 'arriving' && ctrl.arrivingStartedAt != null) ...[
+            const SizedBox(height: 6),
+            _ArrivingWaitBadge(since: ctrl.arrivingStartedAt!),
+          ],
           if (status == 'started') ...[
             const SizedBox(height: 6),
             Text(
@@ -924,75 +1168,64 @@ class _ActiveTripPanel extends StatelessWidget {
           Row(
             children: [
               if (pPhone.isNotEmpty)
-                OutlinedButton.icon(
-                  onPressed: () => ctrl.callPassenger(pPhone),
-                  icon: const Icon(Icons.call, color: AppTheme.ecoGreen),
-                  label: const Text('Call'),
-                ),
-              const SizedBox(width: 6),
-              OutlinedButton.icon(
-                onPressed: () {
-                  final dest = status == 'started'
-                      ? LatLng(
-                          (trip['drop_lat'] as num).toDouble(),
-                          (trip['drop_lng'] as num).toDouble(),
-                        )
-                      : LatLng(
-                          (trip['pickup_lat'] as num).toDouble(),
-                          (trip['pickup_lng'] as num).toDouble(),
-                        );
-                  ctrl.navigateInGoogleMaps(dest);
-                },
-                icon: const Icon(Icons.navigation, color: AppTheme.accentBlue),
-                label: const Text('Maps'),
-              ),
-              const SizedBox(width: 8),
-              if (status == 'accepted')
                 Expanded(
-                  child: OutlinedButton(
-                    onPressed: () => ctrl.markArriving(trip['id'].toString()),
-                    child: const Text('Arrived at Pickup'),
+                  child: OutlinedButton.icon(
+                    onPressed: () => ctrl.callPassenger(pPhone),
+                    icon: const Icon(Icons.call, color: AppTheme.ecoGreen),
+                    label: const Text('Call Passenger'),
                   ),
                 ),
-              if (status == 'accepted' || status == 'arriving') ...[
-                const SizedBox(width: 8),
-                Expanded(
-                  child: ElevatedButton(
-                    onPressed: () => _askOtpDialog(context),
-                    child: const Text('Verify OTP & Start'),
-                  ),
-                ),
-              ],
-              if (status == 'started')
-                Expanded(
-                  child: ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppTheme.ecoGreen,
-                      foregroundColor: Colors.white,
-                    ),
-                    onPressed: ctrl.completingTrip
-                        ? null
-                        : () {
-                            if (ctrl.isNearDropPoint(trip)) {
-                              ctrl.completeActiveTrip();
-                            } else {
-                              _askSmartDropPinDialog(context);
-                            }
-                          },
-                    child: ctrl.completingTrip
-                        ? const SizedBox(
-                            height: 18,
-                            width: 18,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2.2,
-                              color: Colors.white,
-                            ),
+              if (pPhone.isNotEmpty) const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () {
+                    final dest = status == 'started'
+                        ? LatLng(
+                            (trip['drop_lat'] as num).toDouble(),
+                            (trip['drop_lng'] as num).toDouble(),
                           )
-                        : const Text('Complete Ride'),
-                  ),
+                        : LatLng(
+                            (trip['pickup_lat'] as num).toDouble(),
+                            (trip['pickup_lng'] as num).toDouble(),
+                          );
+                    ctrl.navigateInGoogleMaps(dest);
+                  },
+                  icon: const Icon(Icons.navigation, color: AppTheme.accentBlue),
+                  label: const Text('Google Maps'),
                 ),
+              ),
             ],
           ),
+          const SizedBox(height: 10),
+          if (status == 'accepted')
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: SlideActionButton(
+                label: 'Slide: Arrived at Pickup',
+                trackColor: AppTheme.accentBlue,
+                onCompleted: () => ctrl.markArriving(trip['id'].toString()),
+              ),
+            ),
+          if (status == 'accepted' || status == 'arriving')
+            SlideActionButton(
+              label: 'Slide: Verify OTP & Start Ride',
+              trackColor: AppTheme.charcoal,
+              textColor: AppTheme.primaryYellow,
+              onCompleted: () async => _askOtpDialog(context),
+            ),
+          if (status == 'started')
+            SlideActionButton(
+              label: 'Slide to Complete Ride',
+              trackColor: AppTheme.ecoGreen,
+              loading: ctrl.completingTrip,
+              onCompleted: () async {
+                if (ctrl.isNearDropPoint(trip)) {
+                  await ctrl.completeActiveTrip();
+                } else {
+                  _askSmartDropPinDialog(context);
+                }
+              },
+            ),
           const SizedBox(height: 12),
           const Text('Quick Chat with Passenger',
               style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
@@ -1380,6 +1613,78 @@ class _DynamicPaymentQrCard extends StatelessWidget {
                 label: Text('Confirm ₹$finalFare Completed — Close'),
               ),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ArrivingWaitBadge extends StatefulWidget {
+  final DateTime since;
+
+  const _ArrivingWaitBadge({required this.since});
+
+  @override
+  State<_ArrivingWaitBadge> createState() => _ArrivingWaitBadgeState();
+}
+
+class _ArrivingWaitBadgeState extends State<_ArrivingWaitBadge> {
+  Timer? _timer;
+  Duration _elapsed = Duration.zero;
+
+  @override
+  void initState() {
+    super.initState();
+    _elapsed = DateTime.now().difference(widget.since);
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) {
+        setState(() {
+          _elapsed = DateTime.now().difference(widget.since);
+        });
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final totalSec = _elapsed.inSeconds < 0 ? 0 : _elapsed.inSeconds;
+    final mins = (totalSec ~/ 60).toString().padLeft(2, '0');
+    final secs = (totalSec % 60).toString().padLeft(2, '0');
+    final overtime = totalSec >= 180;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: overtime
+            ? const Color(0xFFFEF2F2)
+            : AppTheme.accentBlue.withAlpha(24),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: overtime ? AppTheme.dangerRed : AppTheme.accentBlue,
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            Icons.timer_outlined,
+            size: 16,
+            color: overtime ? AppTheme.dangerRed : AppTheme.accentBlue,
+          ),
+          const SizedBox(width: 6),
+          Text(
+            'Waiting at Pickup: $mins:$secs${overtime ? ' (Extended Wait)' : ''}',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w800,
+              color: overtime ? AppTheme.dangerRed : AppTheme.accentBlue,
+            ),
+          ),
         ],
       ),
     );
