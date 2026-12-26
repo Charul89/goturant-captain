@@ -209,12 +209,39 @@ class _CaptainGateState extends State<_CaptainGate> with WidgetsBindingObserver 
         ),
         actions: [
           if (ctrl.aiAssistantEnabled)
-            IconButton(
-              onPressed: () => CaptainAiAssistantSheet.open(context),
-              tooltip: 'GoTurant AI Assistant',
-              icon: Icon(
-                Icons.auto_awesome,
-                color: ctrl.isDark ? AppTheme.primaryYellow : AppTheme.charcoal,
+            Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(99),
+                onTap: () => CaptainAiAssistantSheet.open(context),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: ctrl.isDark
+                        ? AppTheme.primaryYellow.withAlpha(32)
+                        : AppTheme.charcoal,
+                    borderRadius: BorderRadius.circular(99),
+                    border: Border.all(
+                      color: AppTheme.primaryYellow,
+                      width: 1.2,
+                    ),
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.auto_awesome, size: 15, color: AppTheme.primaryYellow),
+                      SizedBox(width: 4),
+                      Text(
+                        'Ask',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w900,
+                          color: AppTheme.primaryYellow,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
           IconButton(

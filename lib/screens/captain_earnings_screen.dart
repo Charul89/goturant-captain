@@ -8,6 +8,7 @@ import '../core/utils/logout_confirm.dart';
 import '../services/permission_service.dart';
 import '../state/captain_controller.dart';
 import '../widgets/help_pill_button.dart';
+import '../widgets/in_app_payment_sheet.dart';
 import 'order_details_screen.dart';
 
 class CaptainEarningsScreen extends StatefulWidget {
@@ -402,15 +403,23 @@ class _CaptainEarningsScreenState extends State<CaptainEarningsScreen> {
   }
 
   Future<void> _startRecharge(CaptainController ctrl, int amt) async {
-    final err = await ctrl.createWalletRechargeOrder(amt);
-    if (mounted) {
+    final res = await ctrl.createWalletRechargeOrderUrl(amt);
+    if (!mounted) return;
+    if (res.error != null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            err ?? 'Complete payment in checkout; wallet balance updates automatically once verified!',
-          ),
-        ),
+        SnackBar(content: Text(res.error!)),
       );
+      return;
+    }
+    if (res.paymentUrl != null) {
+      await InAppPaymentScreen.open(
+        context,
+        paymentUrl: res.paymentUrl!,
+        title: 'Captain Wallet Recharge • ₹$amt',
+      );
+      if (mounted) {
+        await _verifyRecharge(ctrl);
+      }
     }
   }
 

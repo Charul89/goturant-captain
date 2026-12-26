@@ -12,6 +12,7 @@ import '../services/osm_service.dart';
 import '../state/captain_controller.dart';
 import '../widgets/ai_assistant_sheet.dart';
 import '../widgets/captain_vehicle_art.dart';
+import '../widgets/in_app_payment_sheet.dart';
 import '../widgets/slide_action_button.dart';
 
 class CaptainHomeScreen extends StatefulWidget {
@@ -27,6 +28,7 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen>
   bool _hasOverlay = true;
   bool _canFullScreen = true;
   String _shownCallDialogRideId = '';
+  LatLng? _lastMapCenter;
 
   @override
   void initState() {
@@ -43,8 +45,11 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
+    if (state == AppLifecycleState.resumed && mounted) {
       _checkAlertReadiness();
+      final ctrl = context.read<CaptainController>();
+      ctrl.refreshLocationNow();
+      ctrl.autoVerifyPendingRecharges();
     }
   }
 
@@ -636,6 +641,18 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen>
     final cap = ctrl.captain;
     final vehicleCategory = (cap?['vehicle_category'] ?? 'e_rickshaw').toString();
     _maybeShowIncomingRideDialog(context, ctrl);
+    if (activeTrip == null &&
+        (_lastMapCenter == null ||
+            OsmService.haversineKm(_lastMapCenter!, ctrl.currentLocation) > 0.15)) {
+      final target = ctrl.currentLocation;
+      _lastMapCenter = target;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        try {
+          _mapController.move(target, 14.8);
+        } catch (_) {}
+      });
+    }
 
     final markers = <Marker>[
       Marker(
@@ -981,31 +998,20 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen>
           flex: 5,
           child: Stack(
             children: [
-              FlutterMap(
-                mapController: _mapController,
-                options: MapOptions(
-                  initialCenter: ctrl.currentLocation,
-                  initialZoom: 14.2,
-                ),
-                children: [
-                  if (ctrl.isDark)
-                    ColorFiltered(
-                      colorFilter: const ColorFilter.matrix(<double>[
-                        -0.88, 0, 0, 0, 240,
-                        0, -0.88, 0, 0, 240,
-                        0, 0, -0.88, 0, 240,
-                        0, 0, 0, 1, 0,
-                      ]),
-                      child: TileLayer(
-                        urlTemplate:
-                            'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                        userAgentPackageName: 'in.goturant.captain',
-                      ),
-                    )
-                  else
+              Container(
+                color: const Color(0xFFF3F4F6),
+                child: FlutterMap(
+                  mapController: _mapController,
+                  options: MapOptions(
+                    initialCenter: ctrl.currentLocation,
+                    initialZoom: 14.8,
+                  ),
+                  children: [
                     TileLayer(
                       urlTemplate:
-                          'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                          'https://mt{s}.google.com/vt/lyrs=m&hl=en&x={x}&y={y}&z={z}',
+                      subdomains: const ['0', '1', '2', '3'],
+                      maxZoom: 20,
                       userAgentPackageName: 'in.goturant.captain',
                     ),
                   if (activeTrip == null && ctrl.showHighDemandAreas && ctrl.demandZones.isNotEmpty)
@@ -1059,7 +1065,23 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen>
                           ),
                     ],
                   ),
-                ],
+                  ],
+                ),
+              ),
+              Positioned(
+                top: 10,
+                right: 10,
+                child: FloatingActionButton.small(
+                  heroTag: 'cap_gps_fab',
+                  backgroundColor: Colors.white,
+                  foregroundColor: AppTheme.charcoal,
+                  onPressed: () async {
+                    await ctrl.refreshLocationNow();
+                    if (!mounted) return;
+                    _mapController.move(ctrl.currentLocation, 15.0);
+                  },
+                  child: const Icon(Icons.my_location),
+                ),
               ),
               if (activeTrip == null)
                 Positioned(
@@ -1120,18 +1142,6 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen>
                           ),
                           onPressed: () => _focusBestPickup(context, ctrl),
                         ),
-                        if (ctrl.aiAssistantEnabled) ...[
-                          const SizedBox(width: 6),
-                          ActionChip(
-                            avatar: const Icon(Icons.auto_awesome, size: 16, color: AppTheme.primaryYellow),
-                            backgroundColor: AppTheme.charcoal,
-                            label: const Text(
-                              'Ask AI',
-                              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12, color: AppTheme.primaryYellow),
-                            ),
-                            onPressed: () => CaptainAiAssistantSheet.open(context),
-                          ),
-                        ],
                       ],
                     ),
                   ),
@@ -1928,9 +1938,25 @@ class _DynamicPaymentQrCard extends StatelessWidget {
                 Expanded(
                   child: ElevatedButton.icon(
                     onPressed: () async {
-                      final err = await ctrl.createRidePaymentOrder();
-                      if (err != null && context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
+                      final res = await ctrl.createRidePaymentOrderUrl();
+                      if (res.error != null) {
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(res.error!)));
+                        }
+                        return;
+                      }
+                      if (res.paymentUrl != null && context.mounted) {
+                        await InAppPaymentScreen.open(
+                          context,
+                          paymentUrl: res.paymentUrl!,
+                          title: 'Collect Ride Payment',
+                        );
+                        if (context.mounted) {
+                          final verifyErr = await ctrl.confirmPaymentAndCloseQr();
+                          if (verifyErr != null && context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(verifyErr)));
+                          }
+                        }
                       }
                     },
                     icon: const Icon(Icons.link, size: 16),

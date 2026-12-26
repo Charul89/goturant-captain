@@ -467,8 +467,24 @@ class CaptainController extends ChangeNotifier {
   }
 
   Future<void> openDeviceLocationSettings() async {
+    try {
+      await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          timeLimit: Duration(seconds: 15),
+        ),
+      );
+      final enabled = await Geolocator.isLocationServiceEnabled();
+      if (enabled) {
+        _gpsDisabled = false;
+        await _updateLiveGps();
+        return;
+      }
+    } catch (_) {}
     await Geolocator.openLocationSettings();
   }
+
+  Future<void> refreshLocationNow() => _updateLiveGps();
 
   // --- Google Sign-In & Mobile Number Linking ---
   Future<String?> signInWithGoogle() async {
@@ -1114,14 +1130,14 @@ class CaptainController extends ChangeNotifier {
         pos = await Geolocator.getCurrentPosition(
           locationSettings: const LocationSettings(
             accuracy: LocationAccuracy.high,
-            timeLimit: Duration(seconds: 6),
+            timeLimit: Duration(seconds: 15),
           ),
         );
       } catch (_) {
         pos = await Geolocator.getCurrentPosition(
           locationSettings: const LocationSettings(
             accuracy: LocationAccuracy.medium,
-            timeLimit: Duration(seconds: 6),
+            timeLimit: Duration(seconds: 10),
           ),
         );
       }
@@ -1313,6 +1329,13 @@ class CaptainController extends ChangeNotifier {
         final list = List<Map<String, dynamic>>.from(waiting as List).where((r) {
           final rid = r['id'].toString();
           if (_rejectedRideIds.contains(rid)) return false;
+          // Ignore orphaned searching rides older than 120 seconds
+          final createdRaw = r['created_at']?.toString();
+          final createdDt = createdRaw != null ? DateTime.tryParse(createdRaw)?.toUtc() : null;
+          if (createdDt != null &&
+              DateTime.now().toUtc().difference(createdDt).inSeconds > 120) {
+            return false;
+          }
           final dbRejected = (r['rejected_captain_ids'] as List? ?? []);
           if (dbRejected.any((e) => e.toString() == capId.toString())) {
             return false;
@@ -1853,9 +1876,11 @@ class CaptainController extends ChangeNotifier {
     return false;
   }
 
-  Future<String?> createRidePaymentOrder() async {
+  Future<({String? paymentUrl, String? orderRef, String? error})> createRidePaymentOrderUrl() async {
     final trip = _awaitingPaymentTrip;
-    if (trip == null) return 'No active unpaid ride.';
+    if (trip == null) {
+      return (paymentUrl: null, orderRef: null, error: 'No active unpaid ride.');
+    }
     final amt = (trip['final_fare'] as num? ?? 0).toInt();
     try {
       final res = await _db.functions.invoke('create-payment-order', body: {
@@ -1868,22 +1893,42 @@ class CaptainController extends ChangeNotifier {
       });
       final map = res.data is Map ? Map<String, dynamic>.from(res.data as Map) : null;
       if (map?['ok'] == true && map?['payment_url'] != null) {
-        final uri = Uri.tryParse(map!['payment_url'].toString());
-        if (uri != null) {
-          await launchUrl(uri, mode: LaunchMode.externalApplication);
-        }
-        return null;
+        return (
+          paymentUrl: map!['payment_url'].toString(),
+          orderRef: (map['order_ref'] ?? '').toString(),
+          error: null,
+        );
       }
-      return friendlyErrorMessage(
-        map?['error'] ?? '',
-        fallback: 'Online payment is temporarily unavailable. Please collect Cash.',
+      return (
+        paymentUrl: null,
+        orderRef: null,
+        error: friendlyErrorMessage(
+          map?['error'] ?? '',
+          fallback: 'Online payment is temporarily unavailable. Please collect Cash.',
+        ),
       );
     } catch (e) {
-      return friendlyErrorMessage(
-        e,
-        fallback: 'Unable to open online payment right now. Please try again.',
+      return (
+        paymentUrl: null,
+        orderRef: null,
+        error: friendlyErrorMessage(
+          e,
+          fallback: 'Unable to open online payment right now. Please try again.',
+        ),
       );
     }
+  }
+
+  Future<String?> createRidePaymentOrder() async {
+    final res = await createRidePaymentOrderUrl();
+    if (res.paymentUrl != null) {
+      final uri = Uri.tryParse(res.paymentUrl!);
+      if (uri != null) {
+        await launchUrl(uri, mode: LaunchMode.externalApplication);
+      }
+      return null;
+    }
+    return res.error;
   }
 
   Future<String?> switchAwaitingToCash() async {
@@ -1926,10 +1971,12 @@ class CaptainController extends ChangeNotifier {
     }
   }
 
-  Future<String?> createWalletRechargeOrder(int amount) async {
-    if (_profile == null || _captain == null) return 'Captain profile missing.';
+  Future<({String? paymentUrl, String? orderRef, String? error})> createWalletRechargeOrderUrl(int amount) async {
+    if (_profile == null || _captain == null) {
+      return (paymentUrl: null, orderRef: null, error: 'Captain profile missing.');
+    }
     if (amount < 10 || amount > 10000) {
-      return 'Enter an amount between ₹10 and ₹10,000.';
+      return (paymentUrl: null, orderRef: null, error: 'Enter an amount between ₹10 and ₹10,000.');
     }
     try {
       final res = await _db.functions.invoke('create-payment-order', body: {
@@ -1946,22 +1993,42 @@ class CaptainController extends ChangeNotifier {
         final prefs = await SharedPreferences.getInstance();
         await prefs.setString('cap_last_recharge_ref', _lastRechargeOrderRef);
         notifyListeners();
-        final uri = Uri.tryParse(map['payment_url'].toString());
-        if (uri != null) {
-          await launchUrl(uri, mode: LaunchMode.externalApplication);
-        }
-        return null;
+        return (
+          paymentUrl: map['payment_url'].toString(),
+          orderRef: _lastRechargeOrderRef,
+          error: null,
+        );
       }
-      return friendlyErrorMessage(
-        map?['error'] ?? '',
-        fallback: 'Online recharge is temporarily unavailable. Please try again shortly.',
+      return (
+        paymentUrl: null,
+        orderRef: null,
+        error: friendlyErrorMessage(
+          map?['error'] ?? '',
+          fallback: 'Online recharge is temporarily unavailable. Please try again shortly.',
+        ),
       );
     } catch (e) {
-      return friendlyErrorMessage(
-        e,
-        fallback: 'Recharge failed. Please check your internet and try again.',
+      return (
+        paymentUrl: null,
+        orderRef: null,
+        error: friendlyErrorMessage(
+          e,
+          fallback: 'Recharge failed. Please check your internet and try again.',
+        ),
       );
     }
+  }
+
+  Future<String?> createWalletRechargeOrder(int amount) async {
+    final res = await createWalletRechargeOrderUrl(amount);
+    if (res.paymentUrl != null) {
+      final uri = Uri.tryParse(res.paymentUrl!);
+      if (uri != null) {
+        await launchUrl(uri, mode: LaunchMode.externalApplication);
+      }
+      return null;
+    }
+    return res.error;
   }
 
   Future<bool> verifyWalletRecharge({String? orderRef}) async {

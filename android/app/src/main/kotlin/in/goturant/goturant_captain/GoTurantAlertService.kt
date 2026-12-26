@@ -162,6 +162,13 @@ class GoTurantAlertService : Service() {
         for (i in 0 until rArr.length()) {
             val r = rArr.getJSONObject(i)
             val rid = r.optString("id")
+            val createdRaw = r.optString("created_at", "")
+            if (createdRaw.isNotEmpty() && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                try {
+                    val createdMs = java.time.OffsetDateTime.parse(createdRaw).toInstant().toEpochMilli()
+                    if (System.currentTimeMillis() - createdMs > 120_000L) continue
+                } catch (_: Exception) {}
+            }
             val rejected = r.optJSONArray("rejected_captain_ids")?.toString() ?: "[]"
             if (rejected.contains(entityId)) continue
             val pLat = r.optDouble("pickup_lat", capLat)
