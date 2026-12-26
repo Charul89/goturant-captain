@@ -29,6 +29,7 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen>
   bool _canFullScreen = true;
   String _shownCallDialogRideId = '';
   LatLng? _lastMapCenter;
+  String _lastFittedTripKey = '';
 
   @override
   void initState() {
@@ -485,6 +486,40 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen>
                   ),
               ],
             const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+              decoration: BoxDecoration(
+                color: Theme.of(context).brightness == Brightness.dark
+                    ? AppTheme.darkInput
+                    : const Color(0xFFF8FAFC),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: Theme.of(context).brightness == Brightness.dark
+                      ? Colors.white12
+                      : const Color(0xFFE2E8F0),
+                ),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceAround,
+                children: [
+                  _MiniStatCol(label: 'Rating', value: '${ctrl.captainRating.toStringAsFixed(1)}★', color: AppTheme.primaryYellowDark),
+                  _MiniStatCol(label: 'Accept Rate', value: '${ctrl.acceptanceRatePercent}%', color: AppTheme.ecoGreen),
+                  _MiniStatCol(label: 'Cancel Rate', value: '${ctrl.cancelRatePercent}%', color: ctrl.cancelRatePercent > 15 ? AppTheme.dangerRed : AppTheme.accentBlue),
+                  _MiniStatCol(label: 'Trips', value: '${ctrl.totalTripsCount}', color: AppTheme.charcoal),
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Auto-Accept Nearby Rides', style: TextStyle(fontWeight: FontWeight.w800)),
+              subtitle: const Text('Automatically accept rides dispatched directly to you'),
+              value: ctrl.autoAcceptRides,
+              onChanged: (v) {
+                ctrl.toggleAutoAcceptRides(v);
+                Navigator.pop(ctx);
+              },
+            ),
             if (((ctrl.captain?['vehicle_category'] ?? '') == 'cab' ||
                 (ctrl.captain?['vehicle_category'] ?? '') == 'cab_suv'))
               SwitchListTile(
@@ -646,12 +681,38 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen>
             OsmService.haversineKm(_lastMapCenter!, ctrl.currentLocation) > 0.15)) {
       final target = ctrl.currentLocation;
       _lastMapCenter = target;
+      _lastFittedTripKey = '';
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         try {
           _mapController.move(target, 14.8);
         } catch (_) {}
       });
+    } else if (activeTrip != null) {
+      final fKey = '${activeTrip['id']}:${activeTrip['status']}';
+      if (_lastFittedTripKey != fKey) {
+        _lastFittedTripKey = fKey;
+        final pts = <LatLng>[
+          ctrl.currentLocation,
+          LatLng((activeTrip['pickup_lat'] as num).toDouble(), (activeTrip['pickup_lng'] as num).toDouble()),
+          LatLng((activeTrip['drop_lat'] as num).toDouble(), (activeTrip['drop_lng'] as num).toDouble()),
+          ...ctrl.navRoute,
+        ];
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          try {
+            final bounds = LatLngBounds.fromPoints(pts);
+            if ((bounds.north - bounds.south).abs() < 0.0005 &&
+                (bounds.east - bounds.west).abs() < 0.0005) {
+              _mapController.move(ctrl.currentLocation, 15.2);
+            } else {
+              _mapController.fitCamera(
+                CameraFit.bounds(bounds: bounds, padding: const EdgeInsets.all(46)),
+              );
+            }
+          } catch (_) {}
+        });
+      }
     }
 
     final markers = <Marker>[
@@ -919,7 +980,7 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen>
                   size: 18,
                   color: ctrl.isCreditLimitExceeded
                       ? AppTheme.dangerRed
-                      : AppTheme.charcoal,
+                      : (ctrl.isDark ? AppTheme.primaryYellow : AppTheme.charcoal),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
@@ -932,7 +993,7 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen>
                       fontWeight: FontWeight.w800,
                       color: ctrl.isCreditLimitExceeded
                           ? AppTheme.dangerRed
-                          : AppTheme.charcoal,
+                          : (ctrl.isDark ? const Color(0xFFFDE68A) : AppTheme.charcoal),
                     ),
                   ),
                 ),
@@ -995,7 +1056,7 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen>
 
         // Live Map View + Demand Zones + Work Zone / Best Pickup Pills
         Expanded(
-          flex: 5,
+          flex: (activeTrip == null && ctrl.awaitingPaymentTrip != null) ? 2 : 5,
           child: Stack(
             children: [
               Container(
@@ -1033,10 +1094,10 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen>
                       polylines: [
                         Polyline(
                           points: ctrl.navRoute,
-                          strokeWidth: 5,
-                          color: ctrl.isDark
-                              ? AppTheme.primaryYellow
-                              : AppTheme.ecoGreen,
+                          strokeWidth: 6.0,
+                          borderStrokeWidth: 2.0,
+                          borderColor: const Color(0xFF1E3A8A),
+                          color: const Color(0xFF2563EB),
                         ),
                       ],
                     ),
@@ -1068,6 +1129,36 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen>
                   ],
                 ),
               ),
+              if (activeTrip != null)
+                Positioned(
+                  top: 10,
+                  left: 10,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: AppTheme.charcoal.withAlpha(230),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppTheme.primaryYellow, width: 1.2),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.route, color: AppTheme.primaryYellow, size: 15),
+                        const SizedBox(width: 6),
+                        Text(
+                          activeTrip['status'] == 'started'
+                              ? 'To Drop • ${OsmService.haversineKm(ctrl.currentLocation, LatLng((activeTrip['drop_lat'] as num).toDouble(), (activeTrip['drop_lng'] as num).toDouble()))} km'
+                              : 'To Pickup • ${OsmService.haversineKm(ctrl.currentLocation, LatLng((activeTrip['pickup_lat'] as num).toDouble(), (activeTrip['pickup_lng'] as num).toDouble()))} km',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               Positioned(
                 top: 10,
                 right: 10,
@@ -1152,7 +1243,7 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen>
 
         // Bottom Active Trip OR Dynamic Payment QR OR Incoming Ride Requests
         Expanded(
-          flex: 5,
+          flex: (activeTrip == null && ctrl.awaitingPaymentTrip != null) ? 8 : 5,
           child: Container(
             width: double.infinity,
             color: ctrl.isDark ? AppTheme.darkBg : Colors.white,
@@ -1651,6 +1742,7 @@ class _ActiveTripPanel extends StatelessWidget {
 
   void _askOtpDialog(BuildContext context) {
     final otpCtrl = TextEditingController();
+    final rootNav = Navigator.of(context, rootNavigator: true);
     String? err;
     bool submitting = false;
     showDialog(
@@ -1672,7 +1764,7 @@ class _ActiveTripPanel extends StatelessWidget {
           ),
           actions: [
             TextButton(
-              onPressed: submitting ? null : () => Navigator.of(ctx).pop(),
+              onPressed: submitting ? null : () => rootNav.pop(),
               child: const Text('Cancel'),
             ),
             ElevatedButton(
@@ -1689,17 +1781,16 @@ class _ActiveTripPanel extends StatelessWidget {
                         err = null;
                       });
                       FocusManager.instance.primaryFocus?.unfocus();
-                      final ok = await ctrl.verifyOtpAndStart(
+                      final resErr = await ctrl.verifyOtpAndStart(
                         trip['id'].toString(),
                         entered,
                       );
-                      if (!ctx.mounted) return;
-                      if (ok) {
-                        Navigator.of(ctx).pop();
-                      } else {
+                      if (resErr == null) {
+                        if (rootNav.canPop()) rootNav.pop();
+                      } else if (ctx.mounted) {
                         setModal(() {
                           submitting = false;
-                          err = 'Incorrect OTP.';
+                          err = resErr;
                         });
                       }
                     },
@@ -1719,6 +1810,7 @@ class _ActiveTripPanel extends StatelessWidget {
 
   void _askSmartDropPinDialog(BuildContext context) {
     final pinCtrl = TextEditingController();
+    final rootNav = Navigator.of(context, rootNavigator: true);
     String? err;
     bool submitting = false;
     showDialog(
@@ -1750,7 +1842,7 @@ class _ActiveTripPanel extends StatelessWidget {
           ),
           actions: [
             TextButton(
-              onPressed: submitting ? null : () => Navigator.of(ctx).pop(),
+              onPressed: submitting ? null : () => rootNav.pop(),
               child: const Text('Cancel'),
             ),
             ElevatedButton(
@@ -1768,10 +1860,9 @@ class _ActiveTripPanel extends StatelessWidget {
                       });
                       FocusManager.instance.primaryFocus?.unfocus();
                       final resErr = await ctrl.completeWithDropPin(entered);
-                      if (!ctx.mounted) return;
                       if (resErr == null) {
-                        Navigator.of(ctx).pop();
-                      } else {
+                        if (rootNav.canPop()) rootNav.pop();
+                      } else if (ctx.mounted) {
                         setModal(() {
                           submitting = false;
                           err = resErr;
@@ -1805,134 +1896,212 @@ class _DynamicPaymentQrCard extends StatelessWidget {
     final bookedKm = trip['distance_km'] ?? 0;
     final actualKm = trip['actual_distance_km'] ?? bookedKm;
     final extraFare = (trip['extra_km_fare'] as num? ?? 0).toInt();
+    final waitFare = (trip['waiting_fare'] as num? ?? 0).toInt();
+    final nightFare = (trip['night_fare'] as num? ?? 0).toInt();
     final finalFare = (trip['final_fare'] as num? ?? 0).toInt();
+    final payMethod = (trip['payment_method'] ?? 'cash').toString().toUpperCase();
+    final isCompanyUpi = trip['collected_to_company'] == true;
+    final isPaid = trip['payment_status'] == 'paid';
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 16),
       child: Column(
         children: [
-          Row(
-            children: [
-              const Icon(Icons.qr_code_2, color: AppTheme.ecoGreen, size: 26),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  'Collect Payment • ${trip['ride_code']}',
-                  style: const TextStyle(
-                      fontWeight: FontWeight.w900, fontSize: 16),
-                ),
-              ),
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: AppTheme.primaryYellow,
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Text(
-                  '₹$finalFare',
-                  style: const TextStyle(
-                      fontWeight: FontWeight.w900, fontSize: 16),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
           Container(
             width: double.infinity,
-            padding: const EdgeInsets.all(10),
+            padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: ctrl.isDark
-                  ? AppTheme.darkCard
-                  : const Color(0xFFF3F4F6),
-              borderRadius: BorderRadius.circular(12),
-              border: ctrl.isDark
-                  ? Border.all(color: AppTheme.primaryYellow.withAlpha(80))
-                  : null,
+              gradient: LinearGradient(
+                colors: isCompanyUpi && !isPaid
+                    ? const [Color(0xFF1E3A8A), Color(0xFF2563EB)]
+                    : const [Color(0xFF15803D), Color(0xFF16A34A)],
+              ),
+              borderRadius: BorderRadius.circular(18),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            child: Row(
               children: [
-                Text(
-                  'Booked: $bookedKm km  •  Actual GPS: $actualKm km',
-                  style: const TextStyle(
-                      fontWeight: FontWeight.w700, fontSize: 12),
+                const CircleAvatar(
+                  radius: 20,
+                  backgroundColor: Colors.white24,
+                  child: Icon(Icons.payments_rounded, color: Colors.white, size: 22),
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  extraFare > 0
-                      ? 'Over-KM Extra Charge: +₹$extraFare'
-                      : 'No Over-KM extra charge',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w800,
-                    fontSize: 13,
-                    color: extraFare > 0
-                        ? AppTheme.dangerRed
-                        : AppTheme.ecoGreen,
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${payMethod == 'CASH' ? 'COLLECT CASH / UPI' : 'ONLINE COLLECTION'} • ${trip['ride_code']}',
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Booked $bookedKm km • Actual $actualKm km',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: AppTheme.primaryYellow,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Text(
+                    '₹$finalFare',
+                    style: const TextStyle(
+                      color: AppTheme.charcoal,
+                      fontWeight: FontWeight.w900,
+                      fontSize: 22,
+                    ),
                   ),
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 12),
-          if (qrUri.isNotEmpty) ...[
+          if (extraFare > 0 || waitFare > 0 || nightFare > 0) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                if (extraFare > 0)
+                  _FareTagChip(label: 'Extra KM +₹$extraFare', color: AppTheme.dangerRed),
+                if (waitFare > 0)
+                  _FareTagChip(label: 'Waiting +₹$waitFare', color: const Color(0xFFB45309)),
+                if (nightFare > 0)
+                  _FareTagChip(label: 'Night +₹$nightFare', color: const Color(0xFF4338CA)),
+              ],
+            ),
+          ],
+          const SizedBox(height: 10),
+          if (qrUri.isNotEmpty)
             Container(
-              padding: const EdgeInsets.all(10),
+              width: double.infinity,
               decoration: BoxDecoration(
                 color: Colors.white,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: AppTheme.primaryYellow, width: 2),
+                boxShadow: const [
+                  BoxShadow(color: Color(0x18000000), blurRadius: 12, offset: Offset(0, 4)),
+                ],
+              ),
+              child: Column(
+                children: [
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 14),
+                    decoration: const BoxDecoration(
+                      color: AppTheme.charcoal,
+                      borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const GoTurantCaptainOvalBadge(fontSize: 12),
+                        const SizedBox(width: 8),
+                        const Text(
+                          'SCAN & PAY VIA ANY UPI APP',
+                          style: TextStyle(
+                            color: AppTheme.primaryYellow,
+                            fontWeight: FontWeight.w900,
+                            fontSize: 11.5,
+                            letterSpacing: 0.5,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+                    child: Column(
+                      children: [
+                        QrImageView(
+                          data: qrUri,
+                          version: QrVersions.auto,
+                          size: 162,
+                          backgroundColor: Colors.white,
+                        ),
+                        const SizedBox(height: 8),
+                        const Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            _UpiAppPill(label: 'GPay', color: Color(0xFF1A73E8)),
+                            SizedBox(width: 6),
+                            _UpiAppPill(label: 'PhonePe', color: Color(0xFF5F259F)),
+                            SizedBox(width: 6),
+                            _UpiAppPill(label: 'Paytm', color: Color(0xFF00BAF2)),
+                            SizedBox(width: 6),
+                            _UpiAppPill(label: 'BHIM', color: Color(0xFF16A34A)),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'UPI: ${ctrl.paymentUpiId}',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.black54,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFEF2F2),
                 borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: Colors.black12),
+                border: Border.all(color: AppTheme.dangerRed),
               ),
-              child: QrImageView(
-                data: qrUri,
-                version: QrVersions.auto,
-                size: 168,
-                backgroundColor: Colors.white,
-              ),
-            ),
-            const SizedBox(height: 6),
-            const Text(
-              'Customer can scan any UPI app • Auto-closes once paid online',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 11, color: AppTheme.mutedText),
-            ),
-          ] else
-            const Padding(
-              padding: EdgeInsets.all(12),
-              child: Text(
-                'Add your UPI ID in KYC/Profile or Company UPI in Admin Panel to generate QR.',
+              child: const Text(
+                'Add your UPI ID in Profile or Company UPI in Admin Panel to show QR code.',
                 textAlign: TextAlign.center,
-                style: TextStyle(color: AppTheme.dangerRed),
+                style: TextStyle(color: AppTheme.dangerRed, fontWeight: FontWeight.w700),
               ),
             ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
           Container(
             width: double.infinity,
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
-              color: trip['collected_to_company'] == true
-                  ? (trip['payment_status'] == 'paid' ? const Color(0xFFDCFCE7) : const Color(0xFFFFEDD5))
+              color: isCompanyUpi
+                  ? (isPaid ? const Color(0xFFDCFCE7) : const Color(0xFFFFEDD5))
                   : const Color(0xFFFEF3C7),
               borderRadius: BorderRadius.circular(10),
             ),
             child: Text(
-              trip['collected_to_company'] == true
-                  ? (trip['payment_status'] == 'paid'
-                      ? 'Verified Paid Online: +₹${trip['captain_wallet_delta'] ?? 0} credited to Withdrawable Wallet'
-                      : 'Online Payment PENDING Verification — ₹${trip['captain_wallet_delta'] ?? 0} credits to Wallet automatically ONLY after PG confirms Paid!')
-                  : 'Cash Collected: ₹$finalFare added to Total Earnings (₹${(trip['captain_wallet_delta'] as num? ?? 0).abs()} commission adjusted)',
+              isCompanyUpi
+                  ? (isPaid
+                      ? 'Verified Paid Online: +₹${trip['captain_wallet_delta'] ?? 0} credited to Wallet'
+                      : 'Online Payment Pending — ₹${trip['captain_wallet_delta'] ?? 0} credits automatically after confirmation')
+                  : 'Cash Ride Completed: ₹$finalFare added to Total Earnings (Commission: ₹${(trip['captain_wallet_delta'] as num? ?? 0).abs()})',
               textAlign: TextAlign.center,
               style: TextStyle(
-                fontSize: 11,
+                fontSize: 11.5,
                 fontWeight: FontWeight.w800,
-                color: trip['collected_to_company'] == true
-                    ? (trip['payment_status'] == 'paid' ? const Color(0xFF166534) : const Color(0xFF9A3412))
+                color: isCompanyUpi
+                    ? (isPaid ? const Color(0xFF166534) : const Color(0xFF9A3412))
                     : const Color(0xFF92400E),
               ),
             ),
           ),
           const SizedBox(height: 10),
-          if (trip['collected_to_company'] == true && trip['payment_status'] != 'paid') ...[
+          if (isCompanyUpi && !isPaid) ...[
             Row(
               children: [
                 Expanded(
@@ -1959,8 +2128,8 @@ class _DynamicPaymentQrCard extends StatelessWidget {
                         }
                       }
                     },
-                    icon: const Icon(Icons.link, size: 16),
-                    label: const Text('Gateway Pay Link', style: TextStyle(fontSize: 12)),
+                    icon: const Icon(Icons.qr_code_scanner, size: 16),
+                    label: const Text('In-App Pay', style: TextStyle(fontSize: 12)),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -2004,6 +2173,7 @@ class _DynamicPaymentQrCard extends StatelessWidget {
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppTheme.ecoGreen,
                   foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 14),
                 ),
                 onPressed: () async {
                   final err = await ctrl.confirmPaymentAndCloseQr();
@@ -2012,10 +2182,86 @@ class _DynamicPaymentQrCard extends StatelessWidget {
                   }
                 },
                 icon: const Icon(Icons.check_circle_outline),
-                label: Text('Confirm ₹$finalFare Completed — Close'),
+                label: Text('Cash Collected (₹$finalFare) • Next Ride', style: const TextStyle(fontWeight: FontWeight.w900)),
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+class _MiniStatCol extends StatelessWidget {
+  final String label;
+  final String value;
+  final Color color;
+
+  const _MiniStatCol({required this.label, required this.value, required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          value,
+          style: TextStyle(
+            fontSize: 15,
+            fontWeight: FontWeight.w900,
+            color: (isDark && color == AppTheme.charcoal) ? Colors.white : color,
+          ),
+        ),
+        Text(
+          label,
+          style: const TextStyle(fontSize: 10.5, color: AppTheme.mutedText, fontWeight: FontWeight.w700),
+        ),
+      ],
+    );
+  }
+}
+
+class _FareTagChip extends StatelessWidget {
+  final String label;
+  final Color color;
+
+  const _FareTagChip({required this.label, required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: color.withAlpha(25),
+        borderRadius: BorderRadius.circular(99),
+        border: Border.all(color: color.withAlpha(110)),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: color),
+      ),
+    );
+  }
+}
+
+class _UpiAppPill extends StatelessWidget {
+  final String label;
+  final Color color;
+
+  const _UpiAppPill({required this.label, required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withAlpha(22),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: color.withAlpha(80)),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w900, color: color),
       ),
     );
   }

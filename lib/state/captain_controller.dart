@@ -142,7 +142,12 @@ class CaptainController extends ChangeNotifier {
   String _arrivingTripId = '';
   bool _showHighDemandAreas = true;
   bool _acceptingRide = false;
+  bool _verifyingOtp = false;
+  bool _autoAcceptRides = false;
   final Map<String, DateTime> _offerSeenAt = {};
+  String _lastNavRouteKey = '';
+  LatLng? _lastNavRouteFrom;
+  DateTime? _lastNavRouteAt;
   int _waitingFreeMinutes = 3;
   int _waitingChargePerMin = 2;
   List<Map<String, dynamic>> _activeCampaigns = [];
@@ -289,6 +294,21 @@ class CaptainController extends ChangeNotifier {
       blockedUntil != null && blockedUntil!.isAfter(DateTime.now());
   String get blockReason => (_captain?['block_reason'] ?? '').toString();
   int get strikeCount => (_captain?['strike_count'] as num? ?? 0).toInt();
+  bool get autoAcceptRides => _autoAcceptRides;
+  int get totalTripsCount => (_captain?['total_trips'] as num? ?? 0).toInt();
+  int get rejectCount => (_captain?['reject_count'] as num? ?? 0).toInt();
+  int get cancelCount => (_captain?['cancel_count'] as num? ?? 0).toInt();
+  int get acceptanceRatePercent {
+    final total = totalTripsCount + rejectCount;
+    if (total == 0) return 100;
+    return ((totalTripsCount * 100) / total).round().clamp(0, 100);
+  }
+  int get cancelRatePercent {
+    final total = totalTripsCount + cancelCount;
+    if (total == 0) return 0;
+    return ((cancelCount * 100) / total).round().clamp(0, 100);
+  }
+  double get captainRating => (_captain?['rating'] as num? ?? 4.9).toDouble();
   bool get allowLowerCabTiers => _captain?['allow_lower_cab_tiers'] != false;
   List<String> get eligibleCategoriesForCaptain {
     final base = (_captain?['vehicle_category'] ?? 'e_rickshaw').toString();
@@ -362,6 +382,7 @@ class CaptainController extends ChangeNotifier {
       _isDark = prefs.getBool('cap_dark') ?? false;
       _seenOnboarding = prefs.getBool('cap_seen_onboarding') ?? false;
       _hindiVoiceEnabled = prefs.getBool('cap_hindi_voice') ?? true;
+      _autoAcceptRides = prefs.getBool('cap_auto_accept') ?? false;
       _lastRechargeOrderRef = prefs.getString('cap_last_recharge_ref') ?? '';
 
       NativeBridgeService.registerAcceptCallback((rideId) async {
@@ -1241,8 +1262,15 @@ class CaptainController extends ChangeNotifier {
     }
   }
 
+  Future<void> toggleAutoAcceptRides(bool enabled) async {
+    _autoAcceptRides = enabled;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('cap_auto_accept', enabled);
+    notifyListeners();
+  }
+
   Future<void> _refreshRidesAndPayouts() async {
-    if (_captain == null) return;
+    if (_captain == null || _verifyingOtp || _completingTrip) return;
     final capId = _captain!['id'];
     final cat = _captain!['vehicle_category'];
 
@@ -1282,17 +1310,35 @@ class CaptainController extends ChangeNotifier {
               (_activeTrip!['pickup_lat'] as num).toDouble(),
               (_activeTrip!['pickup_lng'] as num).toDouble(),
             );
-      _navRoute = await OsmService.fetchRoadRoute(
-        _currentLocation,
-        targetLatLng,
-        supabaseClient: _db,
-        mapplsEnabled: _mapplsEnabled,
-      );
+      final routeKey = '$tripId:$tripStatus';
+      final shouldFetchRoute = _navRoute.length < 2 ||
+          _lastNavRouteKey != routeKey ||
+          _lastNavRouteFrom == null ||
+          OsmService.haversineKm(_lastNavRouteFrom!, _currentLocation) >= 0.08 ||
+          _lastNavRouteAt == null ||
+          DateTime.now().difference(_lastNavRouteAt!).inSeconds >= 12;
+      if (shouldFetchRoute) {
+        final fetchedRoute = await OsmService.fetchRoadRoute(
+          _currentLocation,
+          targetLatLng,
+          supabaseClient: _db,
+          mapplsEnabled: _mapplsEnabled,
+        );
+        if (fetchedRoute.length >= 2) {
+          _navRoute = fetchedRoute;
+          _lastNavRouteKey = routeKey;
+          _lastNavRouteFrom = _currentLocation;
+          _lastNavRouteAt = DateTime.now();
+        }
+      }
     } else {
       _activeTrip = null;
       _arrivingTripId = '';
       _arrivingStartedAt = null;
       _navRoute = [];
+      _lastNavRouteKey = '';
+      _lastNavRouteFrom = null;
+      _lastNavRouteAt = null;
       if (_captain != null && _captain!['duty_status'] == 'on_ride') {
         try {
           await _db
@@ -1385,6 +1431,15 @@ class CaptainController extends ChangeNotifier {
         _pendingRides = list;
         for (final r in list) {
           _offerSeenAt.putIfAbsent(r['id'].toString(), () => DateTime.now());
+        }
+        if (_autoAcceptRides && list.isNotEmpty && !_acceptingRide) {
+          final offeredToMe = list.cast<Map<String, dynamic>?>().firstWhere(
+                (r) => (r?['offered_captain_id'] ?? '').toString() == capId.toString(),
+                orElse: () => null,
+              );
+          if (offeredToMe != null) {
+            unawaited(acceptRide(offeredToMe['id'].toString()));
+          }
         }
         final newRides = list
             .where((r) => !_alertedRideIds.contains(r['id'].toString()))
@@ -1700,29 +1755,56 @@ class CaptainController extends ChangeNotifier {
     await refreshCaptainState();
   }
 
-  Future<bool> verifyOtpAndStart(String rideId, String enteredOtp) async {
-    if (_activeTrip == null) return false;
-    if ((_activeTrip!['otp'] ?? '').toString() != enteredOtp.trim()) {
-      return false;
+  Future<String?> verifyOtpAndStart(String rideId, String enteredOtp) async {
+    if (_activeTrip == null) return 'No active trip found.';
+    final expected = (_activeTrip!['otp'] ?? '').toString().trim();
+    if (expected.isNotEmpty && expected != enteredOtp.trim()) {
+      return 'Incorrect 4-digit OTP. Ask passenger to read OTP again.';
     }
-    _trackedRideId = rideId;
-    _trackedRideKm = 0;
-    _lastTrackedPoint = _currentLocation;
-    final nowIso = DateTime.now().toIso8601String();
-    await _db.from('rides').update({
-      'status': 'started',
-      'pickup_verified_at': nowIso,
-    }).eq('id', rideId);
-    if (_activeTrip != null) {
+    if (_verifyingOtp) return null;
+    _verifyingOtp = true;
+    notifyListeners();
+    try {
+      _trackedRideId = rideId;
+      _trackedRideKm = 0;
+      _lastTrackedPoint = _currentLocation;
+      final nowIso = DateTime.now().toIso8601String();
+      await _db.from('rides').update({
+        'status': 'started',
+        'pickup_verified_at': nowIso,
+      }).eq('id', rideId);
+      final dropLat = (_activeTrip!['drop_lat'] as num?)?.toDouble();
+      final dropLng = (_activeTrip!['drop_lng'] as num?)?.toDouble();
       _activeTrip = {
         ..._activeTrip!,
         'status': 'started',
         'pickup_verified_at': nowIso,
       };
+      _lastNavRouteKey = '$rideId:started';
+      if (dropLat != null && dropLng != null) {
+        final route = await OsmService.fetchRoadRoute(
+          _currentLocation,
+          LatLng(dropLat, dropLng),
+          supabaseClient: _db,
+          mapplsEnabled: _mapplsEnabled,
+        );
+        if (route.length >= 2) {
+          _navRoute = route;
+          _lastNavRouteFrom = _currentLocation;
+          _lastNavRouteAt = DateTime.now();
+        }
+      }
+      notifyListeners();
+      return null;
+    } catch (e) {
+      return friendlyErrorMessage(
+        e,
+        fallback: 'Could not verify OTP right now. Check internet and tap Start Ride again.',
+      );
+    } finally {
+      _verifyingOtp = false;
+      notifyListeners();
     }
-    notifyListeners();
-    unawaited(refreshCaptainState());
-    return true;
   }
 
   /// Option A Smart Drop Verification: within 350m of Drop -> completes directly; otherwise needs Drop PIN.
@@ -1741,8 +1823,15 @@ class CaptainController extends ChangeNotifier {
     if (expected.isNotEmpty && enteredPin.trim() != expected) {
       return 'Incorrect Smart Drop PIN from Passenger app.';
     }
-    await completeActiveTrip();
-    return null;
+    try {
+      await completeActiveTrip();
+      return null;
+    } catch (e) {
+      return friendlyErrorMessage(
+        e,
+        fallback: 'Could not complete ride. Check your internet connection and try again.',
+      );
+    }
   }
 
   Future<void> completeActiveTrip() async {

@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-/// Tactile swipe-to-confirm action pill (Rapido/Uber-style zero accidental tap).
+/// Tactile swipe-to-confirm action pill (Rapido/Uber-style: full-track drag + velocity flick support).
 class SlideActionButton extends StatefulWidget {
   final String label;
   final Color trackColor;
@@ -30,24 +30,32 @@ class _SlideActionButtonState extends State<SlideActionButton> {
   double _dragPercent = 0.0;
   bool _triggered = false;
 
-  Future<void> _handleEnd() async {
+  Future<void> _triggerCompletion() async {
     if (_triggered || widget.loading || widget.onCompleted == null) return;
-    if (_dragPercent >= 0.72) {
-      setState(() {
-        _triggered = true;
-        _dragPercent = 1.0;
-      });
-      HapticFeedback.heavyImpact();
-      try {
-        await widget.onCompleted!();
-      } finally {
-        if (mounted) {
-          setState(() {
-            _triggered = false;
-            _dragPercent = 0.0;
-          });
-        }
+    setState(() {
+      _triggered = true;
+      _dragPercent = 1.0;
+    });
+    HapticFeedback.heavyImpact();
+    try {
+      await widget.onCompleted!();
+    } catch (_) {
+      // Errors are surfaced by the caller; always unlock the slider state.
+    } finally {
+      if (mounted) {
+        setState(() {
+          _triggered = false;
+          _dragPercent = 0.0;
+        });
       }
+    }
+  }
+
+  void _handleDragEnd(DragEndDetails details) {
+    if (_triggered || widget.loading || widget.onCompleted == null) return;
+    final velocity = details.primaryVelocity ?? 0.0;
+    if (_dragPercent >= 0.52 || (velocity > 200 && _dragPercent >= 0.18)) {
+      _triggerCompletion();
     } else {
       setState(() => _dragPercent = 0.0);
     }
@@ -58,58 +66,80 @@ class _SlideActionButtonState extends State<SlideActionButton> {
     final busy = widget.loading || _triggered;
     return LayoutBuilder(
       builder: (context, constraints) {
-        const height = 52.0;
-        const thumbSize = 44.0;
+        const height = 54.0;
+        const thumbSize = 46.0;
         const padding = 4.0;
-        final maxTravel = (constraints.maxWidth - thumbSize - padding * 2).clamp(1.0, double.infinity);
+        final maxTravel = (constraints.maxWidth - thumbSize - padding * 2)
+            .clamp(1.0, double.infinity);
+        final thumbLeft = padding + maxTravel * _dragPercent;
 
-        return Container(
-          height: height,
-          decoration: BoxDecoration(
-            color: busy ? widget.trackColor.withAlpha(185) : widget.trackColor,
-            borderRadius: BorderRadius.circular(99),
-            boxShadow: [
-              BoxShadow(
-                color: widget.trackColor.withAlpha(65),
-                blurRadius: 10,
-                offset: const Offset(0, 4),
-              ),
-            ],
-          ),
-          child: Stack(
-            alignment: Alignment.centerLeft,
-            children: [
-              Center(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 52),
-                  child: Text(
-                    busy ? 'Please wait...' : widget.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: widget.textColor,
-                      fontWeight: FontWeight.w900,
-                      fontSize: 14,
-                      letterSpacing: 0.3,
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onHorizontalDragStart: busy
+              ? null
+              : (details) {
+                  final localRatio = ((details.localPosition.dx - thumbSize / 2) / maxTravel)
+                      .clamp(0.0, 1.0);
+                  if (localRatio <= 0.35) {
+                    setState(() => _dragPercent = localRatio);
+                  }
+                },
+          onHorizontalDragUpdate: busy
+              ? null
+              : (details) {
+                  final delta = details.delta.dx / maxTravel;
+                  setState(() {
+                    _dragPercent = (_dragPercent + delta).clamp(0.0, 1.0);
+                  });
+                },
+          onHorizontalDragEnd: busy ? null : _handleDragEnd,
+          onHorizontalDragCancel: busy
+              ? null
+              : () => setState(() => _dragPercent = 0.0),
+          child: Container(
+            height: height,
+            decoration: BoxDecoration(
+              color: busy ? widget.trackColor.withAlpha(185) : widget.trackColor,
+              borderRadius: BorderRadius.circular(99),
+              boxShadow: [
+                BoxShadow(
+                  color: widget.trackColor.withAlpha(65),
+                  blurRadius: 10,
+                  offset: const Offset(0, 4),
+                ),
+              ],
+            ),
+            child: Stack(
+              alignment: Alignment.centerLeft,
+              children: [
+                if (_dragPercent > 0.01)
+                  Container(
+                    width: (thumbLeft + thumbSize + padding)
+                        .clamp(thumbSize, constraints.maxWidth),
+                    height: height,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withAlpha(38),
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                  ),
+                Center(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 54),
+                    child: Text(
+                      busy ? 'Please wait...' : widget.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: widget.textColor,
+                        fontWeight: FontWeight.w900,
+                        fontSize: 14,
+                        letterSpacing: 0.3,
+                      ),
                     ),
                   ),
                 ),
-              ),
-              Positioned(
-                left: padding + maxTravel * _dragPercent,
-                child: GestureDetector(
-                  onHorizontalDragUpdate: busy
-                      ? null
-                      : (details) {
-                          final delta = details.delta.dx / maxTravel;
-                          setState(() {
-                            _dragPercent = (_dragPercent + delta).clamp(0.0, 1.0);
-                          });
-                        },
-                  onHorizontalDragEnd: busy ? null : (_) => _handleEnd(),
-                  onHorizontalDragCancel: busy
-                      ? null
-                      : () => setState(() => _dragPercent = 0.0),
+                Positioned(
+                  left: thumbLeft,
                   child: Container(
                     width: thumbSize,
                     height: thumbSize,
@@ -135,8 +165,8 @@ class _SlideActionButtonState extends State<SlideActionButton> {
                         : Icon(widget.icon, color: widget.trackColor, size: 24),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         );
       },
