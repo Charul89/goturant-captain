@@ -48,6 +48,17 @@ class CaptainController extends ChangeNotifier {
       }
       return fallback;
     }
+    if (error is PostgrestException) {
+      final msg = error.message.trim();
+      final lowerMsg = msg.toLowerCase();
+      if (lowerMsg.contains('socketexception') ||
+          lowerMsg.contains('failed host lookup') ||
+          lowerMsg.contains('timed out')) {
+        return 'Network connection interrupted. Please check your internet and try again.';
+      }
+      if (msg.isNotEmpty) return msg;
+      return fallback;
+    }
     final raw = error.toString().trim();
     if (raw.isEmpty) return fallback;
     final lower = raw.toLowerCase();
@@ -1750,7 +1761,7 @@ class CaptainController extends ChangeNotifier {
   Future<void> markArriving(String rideId) async {
     await _db.from('rides').update({
       'status': 'arriving',
-      'captain_arrived_at': DateTime.now().toIso8601String(),
+      'captain_arrived_at': DateTime.now().toUtc().toIso8601String(),
     }).eq('id', rideId);
     await refreshCaptainState();
   }
@@ -1761,18 +1772,26 @@ class CaptainController extends ChangeNotifier {
     if (expected.isNotEmpty && expected != enteredOtp.trim()) {
       return 'Incorrect 4-digit OTP. Ask passenger to read OTP again.';
     }
-    if (_verifyingOtp) return null;
+    if (_verifyingOtp) return 'Verifying OTP, please wait...';
     _verifyingOtp = true;
     notifyListeners();
     try {
       _trackedRideId = rideId;
       _trackedRideKm = 0;
       _lastTrackedPoint = _currentLocation;
-      final nowIso = DateTime.now().toIso8601String();
-      await _db.from('rides').update({
-        'status': 'started',
-        'pickup_verified_at': nowIso,
-      }).eq('id', rideId);
+      final nowIso = DateTime.now().toUtc().toIso8601String();
+      final updated = await _db
+          .from('rides')
+          .update({
+            'status': 'started',
+            'pickup_verified_at': nowIso,
+          })
+          .eq('id', rideId)
+          .select('id, status')
+          .maybeSingle();
+      if (updated == null) {
+        return 'Ride could not be started (may have been cancelled).';
+      }
       final dropLat = (_activeTrip!['drop_lat'] as num?)?.toDouble();
       final dropLng = (_activeTrip!['drop_lng'] as num?)?.toDouble();
       _activeTrip = {
@@ -1782,24 +1801,28 @@ class CaptainController extends ChangeNotifier {
       };
       _lastNavRouteKey = '$rideId:started';
       if (dropLat != null && dropLng != null) {
-        final route = await OsmService.fetchRoadRoute(
-          _currentLocation,
-          LatLng(dropLat, dropLng),
-          supabaseClient: _db,
-          mapplsEnabled: _mapplsEnabled,
+        unawaited(
+          OsmService.fetchRoadRoute(
+            _currentLocation,
+            LatLng(dropLat, dropLng),
+            supabaseClient: _db,
+            mapplsEnabled: _mapplsEnabled,
+          ).then((route) {
+            if (route.length >= 2) {
+              _navRoute = route;
+              _lastNavRouteFrom = _currentLocation;
+              _lastNavRouteAt = DateTime.now();
+              notifyListeners();
+            }
+          }).catchError((_) {}),
         );
-        if (route.length >= 2) {
-          _navRoute = route;
-          _lastNavRouteFrom = _currentLocation;
-          _lastNavRouteAt = DateTime.now();
-        }
       }
       notifyListeners();
       return null;
     } catch (e) {
       return friendlyErrorMessage(
         e,
-        fallback: 'Could not verify OTP right now. Check internet and tap Start Ride again.',
+        fallback: 'Could not verify OTP right now. Please try again.',
       );
     } finally {
       _verifyingOtp = false;
@@ -1829,7 +1852,7 @@ class CaptainController extends ChangeNotifier {
     } catch (e) {
       return friendlyErrorMessage(
         e,
-        fallback: 'Could not complete ride. Check your internet connection and try again.',
+        fallback: 'Could not complete ride. Please try again.',
       );
     }
   }

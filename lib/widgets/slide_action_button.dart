@@ -1,5 +1,19 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+
+/// Wins horizontal slide gesture eagerly inside scrollable sheets so vertical
+/// drag jitter never cancels an in-progress ride slide action.
+class _EagerHorizontalDragGestureRecognizer
+    extends HorizontalDragGestureRecognizer {
+  _EagerHorizontalDragGestureRecognizer({super.debugOwner});
+
+  @override
+  void addAllowedPointer(PointerDownEvent event) {
+    super.addAllowedPointer(event);
+    resolve(GestureDisposition.accepted);
+  }
+}
 
 /// Tactile swipe-to-confirm action pill (Rapido/Uber-style: full-track drag + velocity flick support).
 class SlideActionButton extends StatefulWidget {
@@ -39,8 +53,19 @@ class _SlideActionButtonState extends State<SlideActionButton> {
     HapticFeedback.heavyImpact();
     try {
       await widget.onCompleted!();
-    } catch (_) {
-      // Errors are surfaced by the caller; always unlock the slider state.
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(
+            backgroundColor: const Color(0xFFDC2626),
+            content: Text(
+              e.toString().replaceFirst('Exception: ', '').trim().isNotEmpty
+                  ? e.toString().replaceFirst('Exception: ', '').trim()
+                  : 'Action failed. Please try again.',
+            ),
+          ),
+        );
+      }
     } finally {
       if (mounted) {
         setState(() {
@@ -54,7 +79,7 @@ class _SlideActionButtonState extends State<SlideActionButton> {
   void _handleDragEnd(DragEndDetails details) {
     if (_triggered || widget.loading || widget.onCompleted == null) return;
     final velocity = details.primaryVelocity ?? 0.0;
-    if (_dragPercent >= 0.52 || (velocity > 200 && _dragPercent >= 0.18)) {
+    if (_dragPercent >= 0.45 || (velocity > 180 && _dragPercent >= 0.14)) {
       _triggerCompletion();
     } else {
       setState(() => _dragPercent = 0.0);
@@ -73,29 +98,40 @@ class _SlideActionButtonState extends State<SlideActionButton> {
             .clamp(1.0, double.infinity);
         final thumbLeft = padding + maxTravel * _dragPercent;
 
-        return GestureDetector(
+        return RawGestureDetector(
           behavior: HitTestBehavior.opaque,
-          onHorizontalDragStart: busy
-              ? null
-              : (details) {
-                  final localRatio = ((details.localPosition.dx - thumbSize / 2) / maxTravel)
-                      .clamp(0.0, 1.0);
-                  if (localRatio <= 0.35) {
-                    setState(() => _dragPercent = localRatio);
-                  }
+          gestures: busy
+              ? const <Type, GestureRecognizerFactory>{}
+              : <Type, GestureRecognizerFactory>{
+                  _EagerHorizontalDragGestureRecognizer:
+                      GestureRecognizerFactoryWithHandlers<
+                          _EagerHorizontalDragGestureRecognizer>(
+                    () => _EagerHorizontalDragGestureRecognizer(debugOwner: this),
+                    (_EagerHorizontalDragGestureRecognizer instance) {
+                      instance
+                        ..onStart = (details) {
+                          final localRatio =
+                              ((details.localPosition.dx - thumbSize / 2) /
+                                      maxTravel)
+                                  .clamp(0.0, 1.0);
+                          if (localRatio <= 0.40) {
+                            setState(() => _dragPercent = localRatio);
+                          }
+                        }
+                        ..onUpdate = (details) {
+                          final delta = details.delta.dx / maxTravel;
+                          setState(() {
+                            _dragPercent =
+                                (_dragPercent + delta).clamp(0.0, 1.0);
+                          });
+                        }
+                        ..onEnd = _handleDragEnd
+                        ..onCancel = () {
+                          if (mounted) setState(() => _dragPercent = 0.0);
+                        };
+                    },
+                  ),
                 },
-          onHorizontalDragUpdate: busy
-              ? null
-              : (details) {
-                  final delta = details.delta.dx / maxTravel;
-                  setState(() {
-                    _dragPercent = (_dragPercent + delta).clamp(0.0, 1.0);
-                  });
-                },
-          onHorizontalDragEnd: busy ? null : _handleDragEnd,
-          onHorizontalDragCancel: busy
-              ? null
-              : () => setState(() => _dragPercent = 0.0),
           child: Container(
             height: height,
             decoration: BoxDecoration(

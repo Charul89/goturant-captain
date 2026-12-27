@@ -1680,7 +1680,20 @@ class _ActiveTripPanel extends StatelessWidget {
               child: SlideActionButton(
                 label: 'Slide: Arrived at Pickup',
                 trackColor: AppTheme.accentBlue,
-                onCompleted: () => ctrl.markArriving(trip['id'].toString()),
+                onCompleted: () async {
+                  try {
+                    await ctrl.markArriving(trip['id'].toString());
+                  } catch (e) {
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          backgroundColor: AppTheme.dangerRed,
+                          content: Text(CaptainController.friendlyErrorMessage(e)),
+                        ),
+                      );
+                    }
+                  }
+                },
               ),
             ),
           if (status == 'accepted' || status == 'arriving')
@@ -1697,7 +1710,21 @@ class _ActiveTripPanel extends StatelessWidget {
               loading: ctrl.completingTrip,
               onCompleted: () async {
                 if (ctrl.isNearDropPoint(trip)) {
-                  await ctrl.completeActiveTrip();
+                  try {
+                    await ctrl.completeActiveTrip();
+                  } catch (e) {
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          backgroundColor: AppTheme.dangerRed,
+                          content: Text(CaptainController.friendlyErrorMessage(
+                            e,
+                            fallback: 'Could not complete ride. Please try again.',
+                          )),
+                        ),
+                      );
+                    }
+                  }
                 } else {
                   _askSmartDropPinDialog(context);
                 }
@@ -1760,6 +1787,7 @@ class _ActiveTripPanel extends StatelessWidget {
             decoration: InputDecoration(
               labelText: 'Ride OTP',
               errorText: err,
+              errorMaxLines: 3,
             ),
           ),
           actions: [
@@ -1836,6 +1864,7 @@ class _ActiveTripPanel extends StatelessWidget {
                 decoration: InputDecoration(
                   labelText: '4-digit Smart Drop PIN',
                   errorText: err,
+                  errorMaxLines: 3,
                 ),
               ),
             ],
