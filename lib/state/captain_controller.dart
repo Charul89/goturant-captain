@@ -198,6 +198,9 @@ class CaptainController extends ChangeNotifier {
   void dismissGpsBanner() {
     _gpsBannerDismissed = true;
     notifyListeners();
+    SharedPreferences.getInstance().then((prefs) {
+      prefs.setInt('cap_gps_dismissed_at', DateTime.now().millisecondsSinceEpoch);
+    });
   }
   String get supabaseUrl => _supabaseUrl;
   bool get isHindi => _isHindi;
@@ -407,6 +410,11 @@ class CaptainController extends ChangeNotifier {
       _hindiVoiceEnabled = prefs.getBool('cap_hindi_voice') ?? true;
       _autoAcceptRides = prefs.getBool('cap_auto_accept') ?? false;
       _lastRechargeOrderRef = prefs.getString('cap_last_recharge_ref') ?? '';
+      final gpsSnoozeMs = prefs.getInt('cap_gps_dismissed_at') ?? 0;
+      if (gpsSnoozeMs > 0 &&
+          DateTime.now().millisecondsSinceEpoch - gpsSnoozeMs < 12 * 3600 * 1000) {
+        _gpsBannerDismissed = true;
+      }
 
       NativeBridgeService.registerAcceptCallback((rideId) async {
         await acceptRide(rideId);
@@ -1892,15 +1900,39 @@ class CaptainController extends ChangeNotifier {
 
   Future<String?> verifyOtpAndStart(String rideId, String enteredOtp) async {
     if (_activeTrip == null) return 'No active trip found.';
-    final cleanEntered = enteredOtp.replaceAll(RegExp(r'\s+'), '');
-    final expected = (_activeTrip!['otp'] ?? '').toString().trim();
-    if (expected.isNotEmpty && expected != cleanEntered) {
-      return 'Incorrect 4-digit OTP. Ask passenger to read OTP again.';
+    final cleanEntered = enteredOtp.replaceAll(RegExp(r'\D'), '');
+    if (cleanEntered.length != 4) {
+      return 'Enter valid 4-digit OTP.';
     }
     if (_verifyingOtp) return 'Verifying OTP, please wait...';
     _verifyingOtp = true;
     notifyListeners();
     try {
+      var expected = (_activeTrip!['otp'] ?? '').toString().replaceAll(RegExp(r'\D'), '');
+      if (expected.isEmpty || expected != cleanEntered) {
+        final fresh = await _db
+            .from('rides')
+            .select('id, otp, drop_otp, status')
+            .eq('id', rideId)
+            .maybeSingle();
+        if (fresh == null) {
+          return 'Ride record not found or was cancelled.';
+        }
+        final freshStatus = (fresh['status'] ?? '').toString();
+        if (freshStatus == 'started') {
+          _activeTrip = {..._activeTrip!, 'status': 'started'};
+          return null;
+        }
+        if (freshStatus == 'cancelled' || freshStatus == 'completed') {
+          await refreshCaptainState();
+          return 'Ride is already $freshStatus.';
+        }
+        expected = (fresh['otp'] ?? '').toString().replaceAll(RegExp(r'\D'), '');
+      }
+      if (expected.isNotEmpty && expected != cleanEntered) {
+        return 'Incorrect 4-digit OTP. Ask passenger to read Pickup OTP again.';
+      }
+
       _trackedRideId = rideId;
       _trackedRideKm = 0;
       _lastTrackedPoint = _currentLocation;

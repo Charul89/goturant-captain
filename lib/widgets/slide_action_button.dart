@@ -42,6 +42,8 @@ class SlideActionButton extends StatefulWidget {
 
 class _SlideActionButtonState extends State<SlideActionButton> {
   double _dragPercent = 0.0;
+  double _dragStartLocalX = 0.0;
+  double _dragStartPercent = 0.0;
   bool _triggered = false;
 
   Future<void> _triggerCompletion() async {
@@ -79,9 +81,18 @@ class _SlideActionButtonState extends State<SlideActionButton> {
   void _handleDragEnd(DragEndDetails details) {
     if (_triggered || widget.loading || widget.onCompleted == null) return;
     final velocity = details.primaryVelocity ?? 0.0;
-    if (_dragPercent >= 0.38 || (velocity > 150 && _dragPercent >= 0.12)) {
+    if (_dragPercent >= 0.45 || (velocity > 120 && _dragPercent >= 0.16)) {
       _triggerCompletion();
     } else {
+      setState(() => _dragPercent = 0.0);
+    }
+  }
+
+  void _handleDragCancel() {
+    if (_triggered || widget.loading || widget.onCompleted == null) return;
+    if (_dragPercent >= 0.48) {
+      _triggerCompletion();
+    } else if (mounted) {
       setState(() => _dragPercent = 0.0);
     }
   }
@@ -110,24 +121,23 @@ class _SlideActionButtonState extends State<SlideActionButton> {
                     (_EagerHorizontalDragGestureRecognizer instance) {
                       instance
                         ..onStart = (details) {
-                          final localRatio =
+                          _dragStartLocalX = details.localPosition.dx;
+                          final initial =
                               ((details.localPosition.dx - thumbSize / 2) /
                                       maxTravel)
                                   .clamp(0.0, 1.0);
-                          setState(() =>
-                              _dragPercent = localRatio <= 0.35 ? localRatio : 0.04);
+                          // Allow fast swipes without snapping backward to 0.04
+                          _dragStartPercent = initial <= 0.55 ? initial : 0.05;
+                          setState(() => _dragPercent = _dragStartPercent);
                         }
                         ..onUpdate = (details) {
-                          final delta = details.delta.dx / maxTravel;
-                          setState(() {
-                            _dragPercent =
-                                (_dragPercent + delta).clamp(0.0, 1.0);
-                          });
+                          final moved = details.localPosition.dx - _dragStartLocalX;
+                          final next = (_dragStartPercent + (moved / maxTravel))
+                              .clamp(0.0, 1.0);
+                          setState(() => _dragPercent = next);
                         }
                         ..onEnd = _handleDragEnd
-                        ..onCancel = () {
-                          if (mounted) setState(() => _dragPercent = 0.0);
-                        };
+                        ..onCancel = _handleDragCancel;
                     },
                   ),
                 },

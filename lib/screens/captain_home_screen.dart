@@ -863,24 +863,43 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen>
             child: Row(
               children: [
                 const Text(
-                  "Today's Earnings",
-                  style: TextStyle(color: Colors.white70, fontSize: 12.5, fontWeight: FontWeight.w700),
+                  "Today's",
+                  style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w700),
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: 6),
                 Text(
                   '₹${ctrl.todayEarnings}.0',
                   style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w900),
                 ),
                 const Spacer(),
-                Flexible(
-                  child: Text(
-                    '${ctrl.captainCode} • Wallet ₹${ctrl.walletBalance}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Color(0xFFFDE047), fontSize: 11.5, fontWeight: FontWeight.w700),
+                InkWell(
+                  borderRadius: BorderRadius.circular(999),
+                  onTap: () => _openQuickWalletRechargeSheet(context, ctrl),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: AppTheme.primaryYellow.withAlpha(32),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: AppTheme.primaryYellow, width: 1.1),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.account_balance_wallet, size: 13, color: AppTheme.primaryYellow),
+                        const SizedBox(width: 5),
+                        Text(
+                          'Wallet ₹${ctrl.walletBalance} • Pay',
+                          style: const TextStyle(
+                            color: Color(0xFFFDE047),
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-                const SizedBox(width: 4),
+                const SizedBox(width: 6),
                 const Icon(Icons.keyboard_arrow_down, color: Colors.white70, size: 18),
               ],
             ),
@@ -1784,22 +1803,164 @@ class _ActiveTripPanel extends StatelessWidget {
     );
   }
 
-  void _askOtpDialog(BuildContext context) {
+  Future<void> _openQuickWalletRechargeSheet(
+    BuildContext context,
+    CaptainController ctrl,
+  ) async {
+    final amtCtrl = TextEditingController(text: '100');
+    String? msg;
+    bool busy = false;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModal) => Padding(
+          padding: EdgeInsets.fromLTRB(
+            18,
+            18,
+            18,
+            MediaQuery.of(ctx).viewInsets.bottom + 20,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.account_balance_wallet, color: AppTheme.ecoGreen),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Text(
+                      'Captain Wallet & Online Pay',
+                      style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
+                    ),
+                  ),
+                  Text(
+                    '₹${ctrl.walletBalance}',
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w900,
+                      color: AppTheme.ecoGreen,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Credit Limit: -₹${ctrl.creditLimit} • Recharge via UPI, Cards, or NetBanking inside app.',
+                style: const TextStyle(fontSize: 12, color: AppTheme.mutedText),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final preset in [50, 100, 200, 500])
+                    ActionChip(
+                      label: Text('₹$preset', style: const TextStyle(fontWeight: FontWeight.w800)),
+                      onPressed: () => amtCtrl.text = '$preset',
+                    ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: amtCtrl,
+                keyboardType: TextInputType.number,
+                decoration: InputDecoration(
+                  prefixText: '₹ ',
+                  labelText: 'Recharge Amount (₹10 – ₹10,000)',
+                  errorText: msg,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppTheme.ecoGreen,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 13),
+                      ),
+                      onPressed: busy
+                          ? null
+                          : () async {
+                              final amt = int.tryParse(amtCtrl.text.trim()) ?? 0;
+                              if (amt < 10 || amt > 10000) {
+                                setModal(() => msg = 'Enter ₹10 to ₹10,000');
+                                return;
+                              }
+                              setModal(() {
+                                busy = true;
+                                msg = null;
+                              });
+                              try {
+                                final res = await ctrl.createWalletRechargeOrderUrl(amt);
+                                if (res.error != null) {
+                                  setModal(() {
+                                    busy = false;
+                                    msg = res.error;
+                                  });
+                                  return;
+                                }
+                                if (res.paymentUrl != null && ctx.mounted) {
+                                  Navigator.pop(ctx);
+                                  await InAppPaymentScreen.open(
+                                    context,
+                                    paymentUrl: res.paymentUrl!,
+                                    title: 'Recharge Wallet • ₹$amt',
+                                  );
+                                  if (context.mounted) {
+                                    final ok = await ctrl.verifyWalletRecharge();
+                                    if (context.mounted) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(
+                                          content: Text(ok
+                                              ? 'Wallet recharged successfully!'
+                                              : 'Checking gateway status — open Earnings -> Wallet to verify.'),
+                                        ),
+                                      );
+                                    }
+                                  }
+                                }
+                              } finally {
+                                if (ctx.mounted) setModal(() => busy = false);
+                              }
+                            },
+                      icon: const Icon(Icons.qr_code_2),
+                      label: Text(busy ? 'Opening...' : 'Pay Online (In-App)'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    amtCtrl.dispose();
+  }
+
+  Future<void> _askOtpDialog(BuildContext context) async {
     final otpCtrl = TextEditingController();
-    final rootNav = Navigator.of(context, rootNavigator: true);
     String? err;
     bool submitting = false;
-    showDialog(
+    await showDialog<void>(
       context: context,
       barrierDismissible: false,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModal) => AlertDialog(
-          title: const Text('Enter 4-digit Passenger OTP'),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: const Text('Enter 4-Digit Pickup OTP'),
           content: TextField(
             controller: otpCtrl,
             keyboardType: TextInputType.number,
             maxLength: 4,
             autofocus: true,
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900, letterSpacing: 8),
             enabled: !submitting,
             decoration: InputDecoration(
               labelText: 'Ride OTP',
@@ -1809,14 +1970,14 @@ class _ActiveTripPanel extends StatelessWidget {
           ),
           actions: [
             TextButton(
-              onPressed: submitting ? null : () => rootNav.pop(),
+              onPressed: submitting ? null : () => Navigator.of(ctx).pop(),
               child: const Text('Cancel'),
             ),
             ElevatedButton(
               onPressed: submitting
                   ? null
                   : () async {
-                      final entered = otpCtrl.text.trim();
+                      final entered = otpCtrl.text.replaceAll(RegExp(r'\D'), '');
                       if (entered.length != 4) {
                         setModal(() => err = 'Enter the 4-digit OTP.');
                         return;
@@ -1826,17 +1987,29 @@ class _ActiveTripPanel extends StatelessWidget {
                         err = null;
                       });
                       FocusManager.instance.primaryFocus?.unfocus();
-                      final resErr = await ctrl.verifyOtpAndStart(
-                        trip['id'].toString(),
-                        entered,
-                      );
-                      if (resErr == null) {
-                        if (rootNav.canPop()) rootNav.pop();
-                      } else if (ctx.mounted) {
-                        setModal(() {
-                          submitting = false;
-                          err = resErr;
-                        });
+                      try {
+                        final resErr = await ctrl.verifyOtpAndStart(
+                          trip['id'].toString(),
+                          entered,
+                        );
+                        if (resErr == null) {
+                          if (ctx.mounted) Navigator.of(ctx).pop();
+                        } else if (ctx.mounted) {
+                          setModal(() {
+                            submitting = false;
+                            err = resErr;
+                          });
+                        }
+                      } catch (e) {
+                        if (ctx.mounted) {
+                          setModal(() {
+                            submitting = false;
+                            err = CaptainController.friendlyErrorMessage(
+                              e,
+                              fallback: 'Could not verify OTP. Try again.',
+                            );
+                          });
+                        }
                       }
                     },
               child: submitting
@@ -1851,18 +2024,19 @@ class _ActiveTripPanel extends StatelessWidget {
         ),
       ),
     );
+    otpCtrl.dispose();
   }
 
-  void _askSmartDropPinDialog(BuildContext context) {
+  Future<void> _askSmartDropPinDialog(BuildContext context) async {
     final pinCtrl = TextEditingController();
-    final rootNav = Navigator.of(context, rootNavigator: true);
     String? err;
     bool submitting = false;
-    showDialog(
+    await showDialog<void>(
       context: context,
       barrierDismissible: false,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModal) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
           title: const Text('Drop PIN Verification'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -1877,6 +2051,8 @@ class _ActiveTripPanel extends StatelessWidget {
                 keyboardType: TextInputType.number,
                 maxLength: 4,
                 autofocus: true,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900, letterSpacing: 8),
                 enabled: !submitting,
                 decoration: InputDecoration(
                   labelText: '4-digit Smart Drop PIN',
@@ -1888,14 +2064,14 @@ class _ActiveTripPanel extends StatelessWidget {
           ),
           actions: [
             TextButton(
-              onPressed: submitting ? null : () => rootNav.pop(),
+              onPressed: submitting ? null : () => Navigator.of(ctx).pop(),
               child: const Text('Cancel'),
             ),
             ElevatedButton(
               onPressed: submitting
                   ? null
                   : () async {
-                      final entered = pinCtrl.text.trim();
+                      final entered = pinCtrl.text.replaceAll(RegExp(r'\D'), '');
                       if (entered.length != 4) {
                         setModal(() => err = 'Enter the 4-digit Drop PIN.');
                         return;
@@ -1905,14 +2081,26 @@ class _ActiveTripPanel extends StatelessWidget {
                         err = null;
                       });
                       FocusManager.instance.primaryFocus?.unfocus();
-                      final resErr = await ctrl.completeWithDropPin(entered);
-                      if (resErr == null) {
-                        if (rootNav.canPop()) rootNav.pop();
-                      } else if (ctx.mounted) {
-                        setModal(() {
-                          submitting = false;
-                          err = resErr;
-                        });
+                      try {
+                        final resErr = await ctrl.completeWithDropPin(entered);
+                        if (resErr == null) {
+                          if (ctx.mounted) Navigator.of(ctx).pop();
+                        } else if (ctx.mounted) {
+                          setModal(() {
+                            submitting = false;
+                            err = resErr;
+                          });
+                        }
+                      } catch (e) {
+                        if (ctx.mounted) {
+                          setModal(() {
+                            submitting = false;
+                            err = CaptainController.friendlyErrorMessage(
+                              e,
+                              fallback: 'Could not complete ride. Try again.',
+                            );
+                          });
+                        }
                       }
                     },
               child: submitting
@@ -1927,6 +2115,7 @@ class _ActiveTripPanel extends StatelessWidget {
         ),
       ),
     );
+    pinCtrl.dispose();
   }
 }
 
