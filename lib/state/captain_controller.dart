@@ -586,6 +586,7 @@ class CaptainController extends ChangeNotifier {
       final started = await _db.auth.signInWithOAuth(
         OAuthProvider.google,
         redirectTo: 'goturantcaptain://login-callback',
+        queryParams: const {'prompt': 'select_account'},
         authScreenLaunchMode: sb.LaunchMode.externalApplication,
       );
       if (!started) {
@@ -1267,15 +1268,33 @@ class CaptainController extends ChangeNotifier {
       }
       _currentLocation = nextPos;
       if (_captain != null && dutyStatus != 'offline') {
-        final nowUtc = DateTime.now().toUtc().toIso8601String();
-        await _db.from('captains').update({
-          'current_lat': pos.latitude,
-          'current_lng': pos.longitude,
-          'last_online_at': nowUtc,
-          'updated_at': nowUtc,
-        }).eq('id', _captain!['id']);
+        try {
+          await _db.rpc('sync_captain_heartbeat', params: {
+            'p_captain_id': _captain!['id'],
+            'p_lat': pos.latitude,
+            'p_lng': pos.longitude,
+          });
+        } catch (_) {
+          final nowUtc = DateTime.now().toUtc().toIso8601String();
+          await _db.from('captains').update({
+            'current_lat': pos.latitude,
+            'current_lng': pos.longitude,
+            'last_online_at': nowUtc,
+            'updated_at': nowUtc,
+          }).eq('id', _captain!['id']);
+        }
       }
-    } catch (_) {} finally {
+    } catch (_) {
+      if (_captain != null && dutyStatus != 'offline') {
+        try {
+          await _db.rpc('sync_captain_heartbeat', params: {
+            'p_captain_id': _captain!['id'],
+            'p_lat': _currentLocation.latitude,
+            'p_lng': _currentLocation.longitude,
+          });
+        } catch (_) {}
+      }
+    } finally {
       _gpsUpdating = false;
     }
   }
@@ -1557,11 +1576,11 @@ class CaptainController extends ChangeNotifier {
           }
         }
         final newRides = list
-            .where((r) => !_alertedRideIds.contains(r['id'].toString()))
+            .where((r) => !_alertedRideIds.contains('${r['id']}:${r['offer_expires_at'] ?? ''}'))
             .toList();
         if (newRides.isNotEmpty) {
           for (final r in list) {
-            _alertedRideIds.add(r['id'].toString());
+            _alertedRideIds.add('${r['id']}:${r['offer_expires_at'] ?? ''}');
           }
           unawaited(_startRingAlert());
           if (_hindiVoiceEnabled) {
@@ -1873,8 +1892,9 @@ class CaptainController extends ChangeNotifier {
 
   Future<String?> verifyOtpAndStart(String rideId, String enteredOtp) async {
     if (_activeTrip == null) return 'No active trip found.';
+    final cleanEntered = enteredOtp.replaceAll(RegExp(r'\s+'), '');
     final expected = (_activeTrip!['otp'] ?? '').toString().trim();
-    if (expected.isNotEmpty && expected != enteredOtp.trim()) {
+    if (expected.isNotEmpty && expected != cleanEntered) {
       return 'Incorrect 4-digit OTP. Ask passenger to read OTP again.';
     }
     if (_verifyingOtp) return 'Verifying OTP, please wait...';
@@ -2107,6 +2127,7 @@ class CaptainController extends ChangeNotifier {
         'ride_id': trip['id'],
         'customer_name': trip['profiles']?['full_name'] ?? 'GoTurant Customer',
         'customer_phone': trip['profiles']?['phone'] ?? '9999999999',
+        'source': 'app',
       });
       final map = res.data is Map ? Map<String, dynamic>.from(res.data as Map) : null;
       if (map?['ok'] == true && map?['payment_url'] != null) {
@@ -2203,6 +2224,9 @@ class CaptainController extends ChangeNotifier {
         'captain_id': _captain!['id'],
         'customer_name': _profile!['full_name'] ?? 'GoTurant Captain',
         'customer_phone': _profile!['phone'] ?? '9999999999',
+        if ((_profile!['email'] ?? '').toString().trim().isNotEmpty)
+          'customer_email': _profile!['email'].toString().trim(),
+        'source': 'app',
       });
       final map = res.data is Map ? Map<String, dynamic>.from(res.data as Map) : null;
       if (map != null && map['ok'] == true && map['payment_url'] != null) {

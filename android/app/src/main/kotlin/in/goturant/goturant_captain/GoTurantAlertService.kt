@@ -47,6 +47,7 @@ class GoTurantAlertService : Service() {
     private var isRunning = false
     private var mediaPlayer: MediaPlayer? = null
     private var overlayView: View? = null
+    private var pollTickCount = 0
 
     private val pollTask = object : Runnable {
         override fun run() {
@@ -125,6 +126,21 @@ class GoTurantAlertService : Service() {
         val profileId = prefs.getString("profile_id", "") ?: ""
         val entityId = prefs.getString("entity_id", "") ?: ""
         val isForeground = prefs.getBoolean("is_foreground", false)
+        val capLat = prefs.getFloat("captain_lat", 26.465f).toDouble()
+        val capLng = prefs.getFloat("captain_lng", 79.515f).toDouble()
+
+        pollTickCount++
+        if (role == "captain" && entityId.isNotEmpty() && pollTickCount % 10 == 1) {
+            httpPostJson(
+                "$urlBase/rest/v1/rpc/sync_captain_heartbeat",
+                anonKey,
+                JSONObject().apply {
+                    put("p_captain_id", entityId)
+                    put("p_lat", capLat)
+                    put("p_lng", capLng)
+                }.toString()
+            )
+        }
 
         val lastBcAt = prefs.getString("last_bc_at", "") ?: ""
         val bcQuery = StringBuilder("$urlBase/rest/v1/broadcast_notifications?order=created_at.desc&limit=3")
@@ -155,8 +171,6 @@ class GoTurantAlertService : Service() {
         val vehFilter = if (veh.contains(",")) "in.($veh)" else "eq.$veh"
         val rUrl = "$urlBase/rest/v1/rides?status=eq.searching&vehicle_category=$vehFilter&or=(offered_captain_id.eq.$entityId,offered_captain_id.is.null)&order=created_at.desc&limit=3"
         val rArr = httpGetJsonArray(rUrl, anonKey) ?: return
-        val capLat = prefs.getFloat("captain_lat", 26.465f).toDouble()
-        val capLng = prefs.getFloat("captain_lng", 79.515f).toDouble()
         val maxRad = prefs.getFloat("max_radius_km", 6.0f).toDouble()
 
         for (i in 0 until rArr.length()) {
@@ -176,8 +190,9 @@ class GoTurantAlertService : Service() {
             val pickupKm = haversineKm(capLat, capLng, pLat, pLng)
             if (pickupKm > maxRad + 0.5) continue
 
-            if (prefs.getString("last_alert_key", "") != rid) {
-                prefs.edit().putString("last_alert_key", rid).apply()
+            val alertKey = "$rid:${r.optString("offer_expires_at", "")}"
+            if (prefs.getString("last_alert_key", "") != alertKey) {
+                prefs.edit().putString("last_alert_key", alertKey).apply()
                 val isParcel = r.optString("booking_type", "ride") == "parcel"
                 val fare = r.optInt("final_fare", 0)
                 val tripKm = r.optDouble("distance_km", 0.0)

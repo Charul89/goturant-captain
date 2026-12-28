@@ -79,7 +79,7 @@ class _SlideActionButtonState extends State<SlideActionButton> {
   void _handleDragEnd(DragEndDetails details) {
     if (_triggered || widget.loading || widget.onCompleted == null) return;
     final velocity = details.primaryVelocity ?? 0.0;
-    if (_dragPercent >= 0.45 || (velocity > 180 && _dragPercent >= 0.14)) {
+    if (_dragPercent >= 0.38 || (velocity > 150 && _dragPercent >= 0.12)) {
       _triggerCompletion();
     } else {
       setState(() => _dragPercent = 0.0);
@@ -114,9 +114,8 @@ class _SlideActionButtonState extends State<SlideActionButton> {
                               ((details.localPosition.dx - thumbSize / 2) /
                                       maxTravel)
                                   .clamp(0.0, 1.0);
-                          if (localRatio <= 0.40) {
-                            setState(() => _dragPercent = localRatio);
-                          }
+                          setState(() =>
+                              _dragPercent = localRatio <= 0.35 ? localRatio : 0.04);
                         }
                         ..onUpdate = (details) {
                           final delta = details.delta.dx / maxTravel;

@@ -76,8 +76,9 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen>
     }
     final top = ctrl.pendingRides.first;
     final topId = (top['id'] ?? '').toString();
-    if (topId.isEmpty || topId == _shownCallDialogRideId) return;
-    _shownCallDialogRideId = topId;
+    final dialogKey = '$topId:${top['offer_expires_at'] ?? ''}';
+    if (topId.isEmpty || dialogKey == _shownCallDialogRideId) return;
+    _shownCallDialogRideId = dialogKey;
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -88,6 +89,14 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen>
           (top['pickup_lng'] as num).toDouble(),
         ),
       );
+      bool dialogClosed = false;
+      void safeCloseDialog(BuildContext dlgCtx) {
+        if (dialogClosed) return;
+        dialogClosed = true;
+        if (dlgCtx.mounted && Navigator.of(dlgCtx).canPop()) {
+          Navigator.of(dlgCtx).pop();
+        }
+      }
       showDialog(
         context: context,
         barrierDismissible: false,
@@ -96,11 +105,7 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen>
             final stillWaiting = liveCtrl.pendingRides
                 .any((r) => (r['id'] ?? '').toString() == topId);
             if (!stillWaiting || liveCtrl.activeTrip != null) {
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                if (ctx.mounted && Navigator.of(ctx).canPop()) {
-                  Navigator.of(ctx).pop();
-                }
-              });
+              WidgetsBinding.instance.addPostFrameCallback((_) => safeCloseDialog(ctx));
             }
             final isParcel = top['booking_type'] == 'parcel';
             final fare = top['final_fare'] ?? 0;
@@ -146,6 +151,7 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen>
                           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                         ),
                         onPressed: () {
+                          dialogClosed = true;
                           liveCtrl.rejectRide(topId);
                           if (ctx.mounted && Navigator.of(ctx).canPop()) {
                             Navigator.of(ctx).pop();
@@ -299,6 +305,7 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen>
                                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                                           ),
                                           onPressed: () {
+                                            dialogClosed = true;
                                             liveCtrl.rejectRide(topId);
                                             if (ctx.mounted && Navigator.of(ctx).canPop()) {
                                               Navigator.of(ctx).pop();
@@ -319,6 +326,7 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen>
                                               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                                             ),
                                             onPressed: () async {
+                                              dialogClosed = true;
                                               final err = await liveCtrl.acceptRide(topId);
                                               if (ctx.mounted && Navigator.of(ctx).canPop()) {
                                                 Navigator.of(ctx).pop();
@@ -360,6 +368,7 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen>
                           deadline: deadline,
                           size: 64,
                           onExpired: () {
+                            dialogClosed = true;
                             liveCtrl.expireTimedOutOffer(topId);
                             if (ctx.mounted && Navigator.of(ctx).canPop()) {
                               Navigator.of(ctx).pop();
