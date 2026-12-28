@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'package:audioplayers/audioplayers.dart';
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, kIsWeb, TargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
@@ -102,6 +104,11 @@ class CaptainController extends ChangeNotifier {
   bool _backendConfigured = false;
   bool _seenOnboarding = false;
   bool _gpsDisabled = false;
+  bool _gpsBannerDismissed = false;
+  bool _useNativeLocationManager = false;
+  bool _triedPlayServicesAccuracyOnce = false;
+  bool _gpsUpdating = false;
+  DateTime? _lastAccuracyPromptAt;
   String _supabaseUrl = AppConfig.supabaseUrl;
   String _supabaseAnonKey = AppConfig.supabaseAnonKey;
 
@@ -122,7 +129,7 @@ class CaptainController extends ChangeNotifier {
   int _commissionPercent = 12;
   int _dailyPassPrice = 29;
   int _minWalletReserve = 0;
-  int _creditLimit = 200;
+  int _creditLimit = 100;
   bool _completingTrip = false;
   int _referralBonusAmount = 100;
   int _referralRequiredRides = 2;
@@ -187,6 +194,11 @@ class CaptainController extends ChangeNotifier {
   bool get isBackendConfigured => _backendConfigured;
   bool get seenOnboarding => _seenOnboarding;
   bool get gpsDisabled => _gpsDisabled;
+  bool get gpsBannerDismissed => _gpsBannerDismissed;
+  void dismissGpsBanner() {
+    _gpsBannerDismissed = true;
+    notifyListeners();
+  }
   String get supabaseUrl => _supabaseUrl;
   bool get isHindi => _isHindi;
   bool get isDark => _isDark;
@@ -498,25 +510,71 @@ class CaptainController extends ChangeNotifier {
     await launchUrl(uri, mode: LaunchMode.externalApplication);
   }
 
-  Future<void> openDeviceLocationSettings() async {
-    try {
-      await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.high,
-          timeLimit: Duration(seconds: 15),
-        ),
+  LocationSettings _gpsSettings({
+    bool highAccuracy = true,
+    Duration? timeLimit,
+  }) {
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      return AndroidSettings(
+        accuracy: highAccuracy ? LocationAccuracy.high : LocationAccuracy.medium,
+        forceLocationManager: _useNativeLocationManager || !highAccuracy,
+        timeLimit: timeLimit,
       );
-      final enabled = await Geolocator.isLocationServiceEnabled();
-      if (enabled) {
+    }
+    return LocationSettings(
+      accuracy: highAccuracy ? LocationAccuracy.high : LocationAccuracy.medium,
+      timeLimit: timeLimit,
+    );
+  }
+
+  Future<void> openDeviceLocationSettings() async {
+    _gpsBannerDismissed = false;
+    final serviceInitiallyOn = await Geolocator.isLocationServiceEnabled();
+    if (serviceInitiallyOn) {
+      _lastAccuracyPromptAt = DateTime.now();
+      try {
+        await Geolocator.getCurrentPosition(
+          locationSettings: const LocationSettings(
+            accuracy: LocationAccuracy.high,
+            timeLimit: Duration(seconds: 12),
+          ),
+        );
         _gpsDisabled = false;
-        await _updateLiveGps();
+        _useNativeLocationManager = false;
+        await _updateLiveGps(userInitiated: true);
+        return;
+      } catch (_) {
+        // User tapped "No, thanks" on Google Location Accuracy while GPS is already ON
+        _useNativeLocationManager = true;
+        _gpsDisabled = false;
+        await _updateLiveGps(userInitiated: true);
         return;
       }
-    } catch (_) {}
+    }
     await Geolocator.openLocationSettings();
   }
 
-  Future<void> refreshLocationNow() => _updateLiveGps();
+  Future<void> refreshLocationNow({bool userInitiated = false}) =>
+      _updateLiveGps(userInitiated: userInitiated);
+
+  Future<void> refreshLocationOnResume() async {
+    final now = DateTime.now();
+    if (_lastAccuracyPromptAt != null &&
+        now.difference(_lastAccuracyPromptAt!).inSeconds < 12) {
+      _useNativeLocationManager = true;
+      return;
+    }
+    final serviceOn = await Geolocator.isLocationServiceEnabled();
+    final wasDisabled = _gpsDisabled;
+    _gpsDisabled = !serviceOn;
+    if (!serviceOn) {
+      notifyListeners();
+      return;
+    }
+    if (wasDisabled) {
+      await _updateLiveGps(userInitiated: false);
+    }
+  }
 
   // --- Google Sign-In & Mobile Number Linking ---
   Future<String?> signInWithGoogle() async {
@@ -905,7 +963,7 @@ class CaptainController extends ChangeNotifier {
         'police_station': policeStation.trim(),
         'pcc_doc_url': pccUrl,
         'self_declaration_accepted': selfDeclarationAccepted,
-        'self_declaration_at': DateTime.now().toIso8601String(),
+        'self_declaration_at': DateTime.now().toUtc().toIso8601String(),
         'bgv_status': pccUrl.isNotEmpty ? 'pcc_submitted' : 'self_declared',
         'aadhaar_number': aadhaarNumber.trim(),
         'dl_number': dlNumber.trim().toUpperCase(),
@@ -1044,7 +1102,7 @@ class CaptainController extends ChangeNotifier {
       _minWalletReserve =
           (settings['min_captain_wallet'] as num? ?? 0).toInt();
       _creditLimit =
-          (settings['captain_credit_limit'] as num? ?? 200).toInt();
+          (settings['captain_credit_limit'] as num? ?? 100).toInt();
       _referralBonusAmount =
           (settings['captain_referral_bonus'] as num? ?? 100).toInt();
       _referralRequiredRides =
@@ -1142,10 +1200,19 @@ class CaptainController extends ChangeNotifier {
     }
   }
 
-  Future<void> _updateLiveGps() async {
+  Future<void> _updateLiveGps({bool userInitiated = false}) async {
+    if (_gpsUpdating) return;
+    _gpsUpdating = true;
+    if (userInitiated) {
+      _gpsBannerDismissed = false;
+    }
     try {
       final serviceOn = await Geolocator.isLocationServiceEnabled();
       _gpsDisabled = !serviceOn;
+      if (!serviceOn) {
+        notifyListeners();
+        return;
+      }
       final perm = await Geolocator.checkPermission();
       if (perm == LocationPermission.denied ||
           perm == LocationPermission.deniedForever) {
@@ -1158,18 +1225,27 @@ class CaptainController extends ChangeNotifier {
         notifyListeners();
       }
       Position? pos;
-      try {
+      final allowPlayServicesPrompt =
+          !_useNativeLocationManager && (!_triedPlayServicesAccuracyOnce || userInitiated);
+      if (allowPlayServicesPrompt) {
+        _triedPlayServicesAccuracyOnce = true;
+        _lastAccuracyPromptAt = DateTime.now();
+        try {
+          pos = await Geolocator.getCurrentPosition(
+            locationSettings: _gpsSettings(
+              highAccuracy: true,
+              timeLimit: const Duration(seconds: 12),
+            ),
+          );
+        } catch (_) {
+          _useNativeLocationManager = true;
+        }
+      }
+      if (pos == null) {
         pos = await Geolocator.getCurrentPosition(
-          locationSettings: const LocationSettings(
-            accuracy: LocationAccuracy.high,
-            timeLimit: Duration(seconds: 15),
-          ),
-        );
-      } catch (_) {
-        pos = await Geolocator.getCurrentPosition(
-          locationSettings: const LocationSettings(
-            accuracy: LocationAccuracy.medium,
-            timeLimit: Duration(seconds: 10),
+          locationSettings: _gpsSettings(
+            highAccuracy: false,
+            timeLimit: const Duration(seconds: 10),
           ),
         );
       }
@@ -1191,14 +1267,17 @@ class CaptainController extends ChangeNotifier {
       }
       _currentLocation = nextPos;
       if (_captain != null && dutyStatus != 'offline') {
+        final nowUtc = DateTime.now().toUtc().toIso8601String();
         await _db.from('captains').update({
           'current_lat': pos.latitude,
           'current_lng': pos.longitude,
-          'last_online_at': DateTime.now().toIso8601String(),
-          'updated_at': DateTime.now().toIso8601String(),
+          'last_online_at': nowUtc,
+          'updated_at': nowUtc,
         }).eq('id', _captain!['id']);
       }
-    } catch (_) {}
+    } catch (_) {} finally {
+      _gpsUpdating = false;
+    }
   }
 
   void _startSyncLoop() {
@@ -1363,11 +1442,36 @@ class CaptainController extends ChangeNotifier {
         try {
           final paidCheck = await _db
               .from('rides')
-              .select('payment_status')
+              .select('payment_status, accounting_settled')
               .eq('id', _awaitingPaymentTrip!['id'])
               .maybeSingle();
-          if (paidCheck != null && paidCheck['payment_status'] == 'paid') {
+          if (paidCheck != null &&
+              (paidCheck['payment_status'] == 'paid' ||
+                  paidCheck['accounting_settled'] == true)) {
             _awaitingPaymentTrip = null;
+          }
+        } catch (_) {}
+      }
+      if (_awaitingPaymentTrip == null) {
+        try {
+          final cutoffIso = DateTime.now()
+              .toUtc()
+              .subtract(const Duration(hours: 48))
+              .toIso8601String();
+          final unpaidRows = await _db
+              .from('rides')
+              .select('*, profiles:passenger_id(full_name, phone)')
+              .eq('captain_id', capId)
+              .eq('status', 'completed')
+              .neq('payment_method', 'cash')
+              .eq('payment_status', 'pending')
+              .eq('accounting_settled', false)
+              .gte('created_at', cutoffIso)
+              .order('completed_at', ascending: false)
+              .limit(1);
+          if ((unpaidRows as List).isNotEmpty) {
+            _awaitingPaymentTrip =
+                Map<String, dynamic>.from(unpaidRows.first as Map);
           }
         } catch (_) {}
       }
@@ -1571,7 +1675,7 @@ class CaptainController extends ChangeNotifier {
       if (lat != null) 'home_lat': lat,
       if (lng != null) 'home_lng': lng,
       if (address != null) 'home_address': address,
-      'updated_at': DateTime.now().toIso8601String(),
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
     }).eq('id', _captain!['id']);
     await refreshCaptainState();
     return null;
@@ -1581,7 +1685,7 @@ class CaptainController extends ChangeNotifier {
     if (_captain == null) return;
     await _db.from('captains').update({
       'allow_lower_cab_tiers': enabled,
-      'updated_at': DateTime.now().toIso8601String(),
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
     }).eq('id', _captain!['id']);
     await refreshCaptainState();
   }
@@ -1696,10 +1800,11 @@ class CaptainController extends ChangeNotifier {
     }
 
     final nextStatus = goOnline ? 'free' : 'offline';
+    final nowUtc = DateTime.now().toUtc().toIso8601String();
     await _db.from('captains').update({
       'duty_status': nextStatus,
-      if (goOnline) 'last_online_at': DateTime.now().toIso8601String(),
-      'updated_at': DateTime.now().toIso8601String(),
+      if (goOnline) 'last_online_at': nowUtc,
+      'updated_at': nowUtc,
     }).eq('id', _captain!['id']);
     await refreshCaptainState();
     return null;
@@ -2331,7 +2436,7 @@ class CaptainController extends ChangeNotifier {
     current.add({
       'sender': 'captain',
       'text': text.trim(),
-      'at': DateTime.now().toIso8601String(),
+      'at': DateTime.now().toUtc().toIso8601String(),
     });
     await _db
         .from('rides')

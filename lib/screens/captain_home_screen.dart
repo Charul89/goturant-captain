@@ -49,7 +49,7 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen>
     if (state == AppLifecycleState.resumed && mounted) {
       _checkAlertReadiness();
       final ctrl = context.read<CaptainController>();
-      ctrl.refreshLocationNow();
+      ctrl.refreshLocationOnResume();
       ctrl.autoVerifyPendingRecharges();
     }
   }
@@ -863,9 +863,13 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen>
                   style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w900),
                 ),
                 const Spacer(),
-                Text(
-                  '${ctrl.captainCode} • Wallet ₹${ctrl.walletBalance}',
-                  style: const TextStyle(color: Color(0xFFFDE047), fontSize: 11.5, fontWeight: FontWeight.w700),
+                Flexible(
+                  child: Text(
+                    '${ctrl.captainCode} • Wallet ₹${ctrl.walletBalance}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Color(0xFFFDE047), fontSize: 11.5, fontWeight: FontWeight.w700),
+                  ),
                 ),
                 const SizedBox(width: 4),
                 const Icon(Icons.keyboard_arrow_down, color: Colors.white70, size: 18),
@@ -931,7 +935,7 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen>
               ],
             ),
           ),
-        if (ctrl.gpsDisabled)
+        if (ctrl.gpsDisabled && !ctrl.gpsBannerDismissed)
           Container(
             width: double.infinity,
             color: AppTheme.primaryYellow.withAlpha(45),
@@ -947,8 +951,12 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen>
                   ),
                 ),
                 TextButton(
+                  onPressed: ctrl.dismissGpsBanner,
+                  child: const Text('Not now', style: TextStyle(fontSize: 12)),
+                ),
+                TextButton(
                   onPressed: ctrl.openDeviceLocationSettings,
-                  child: const Text('Turn On'),
+                  child: const Text('Turn On', style: TextStyle(fontWeight: FontWeight.w800)),
                 ),
               ],
             ),
@@ -1167,7 +1175,7 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen>
                   backgroundColor: Colors.white,
                   foregroundColor: AppTheme.charcoal,
                   onPressed: () async {
-                    await ctrl.refreshLocationNow();
+                    await ctrl.refreshLocationNow(userInitiated: true);
                     if (!mounted) return;
                     _mapController.move(ctrl.currentLocation, 15.0);
                   },
@@ -2038,13 +2046,17 @@ class _DynamicPaymentQrCard extends StatelessWidget {
                       children: [
                         const GoTurantCaptainOvalBadge(fontSize: 12),
                         const SizedBox(width: 8),
-                        const Text(
-                          'SCAN & PAY VIA ANY UPI APP',
-                          style: TextStyle(
-                            color: AppTheme.primaryYellow,
-                            fontWeight: FontWeight.w900,
-                            fontSize: 11.5,
-                            letterSpacing: 0.5,
+                        const Flexible(
+                          child: Text(
+                            'SCAN & PAY VIA ANY UPI APP',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: AppTheme.primaryYellow,
+                              fontWeight: FontWeight.w900,
+                              fontSize: 11.5,
+                              letterSpacing: 0.5,
+                            ),
                           ),
                         ),
                       ],
