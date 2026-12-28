@@ -678,6 +678,148 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen>
     );
   }
 
+  Future<void> _openQuickWalletRechargeSheet(
+    CaptainController ctrl,
+  ) async {
+    final amtCtrl = TextEditingController(text: '100');
+    String? msg;
+    bool busy = false;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModal) => Padding(
+          padding: EdgeInsets.fromLTRB(
+            18,
+            18,
+            18,
+            MediaQuery.of(ctx).viewInsets.bottom + 20,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.account_balance_wallet, color: AppTheme.ecoGreen),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Text(
+                      'Captain Wallet & Online Pay',
+                      style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
+                    ),
+                  ),
+                  Text(
+                    '₹${ctrl.walletBalance}',
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w900,
+                      color: AppTheme.ecoGreen,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Credit Limit: -₹${ctrl.creditLimit} • Recharge via UPI, Cards, or NetBanking inside app.',
+                style: const TextStyle(fontSize: 12, color: AppTheme.mutedText),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final preset in [50, 100, 200, 500])
+                    ActionChip(
+                      label: Text('₹$preset', style: const TextStyle(fontWeight: FontWeight.w800)),
+                      onPressed: () => amtCtrl.text = '$preset',
+                    ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: amtCtrl,
+                keyboardType: TextInputType.number,
+                decoration: InputDecoration(
+                  prefixText: '₹ ',
+                  labelText: 'Recharge Amount (₹10 – ₹10,000)',
+                  errorText: msg,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppTheme.ecoGreen,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 13),
+                      ),
+                      onPressed: busy
+                          ? null
+                          : () async {
+                              final amt = int.tryParse(amtCtrl.text.trim()) ?? 0;
+                              if (amt < 10 || amt > 10000) {
+                                setModal(() => msg = 'Enter ₹10 to ₹10,000');
+                                return;
+                              }
+                              setModal(() {
+                                busy = true;
+                                msg = null;
+                              });
+                              try {
+                                final res = await ctrl.createWalletRechargeOrderUrl(amt);
+                                if (res.error != null) {
+                                  if (ctx.mounted) {
+                                    setModal(() {
+                                      busy = false;
+                                      msg = res.error;
+                                    });
+                                  }
+                                  return;
+                                }
+                                if (res.paymentUrl != null && ctx.mounted) {
+                                  Navigator.pop(ctx);
+                                  if (!mounted) return;
+                                  await InAppPaymentScreen.open(
+                                    context,
+                                    paymentUrl: res.paymentUrl!,
+                                    title: 'Recharge Wallet • ₹$amt',
+                                  );
+                                  if (mounted) {
+                                    final ok = await ctrl.verifyWalletRecharge();
+                                    if (mounted) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(
+                                          content: Text(ok
+                                              ? 'Wallet recharged successfully!'
+                                              : 'Checking gateway status — open Earnings -> Wallet to verify.'),
+                                        ),
+                                      );
+                                    }
+                                  }
+                                }
+                              } finally {
+                                if (ctx.mounted) setModal(() => busy = false);
+                              }
+                            },
+                      icon: const Icon(Icons.qr_code_2),
+                      label: Text(busy ? 'Opening...' : 'Pay Online (In-App)'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    amtCtrl.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final ctrl = context.watch<CaptainController>();
@@ -874,7 +1016,7 @@ class _CaptainHomeScreenState extends State<CaptainHomeScreen>
                 const Spacer(),
                 InkWell(
                   borderRadius: BorderRadius.circular(999),
-                  onTap: () => _openQuickWalletRechargeSheet(context, ctrl),
+                  onTap: () => _openQuickWalletRechargeSheet(ctrl),
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                     decoration: BoxDecoration(
@@ -1801,146 +1943,6 @@ class _ActiveTripPanel extends StatelessWidget {
         ],
       ),
     );
-  }
-
-  Future<void> _openQuickWalletRechargeSheet(
-    BuildContext context,
-    CaptainController ctrl,
-  ) async {
-    final amtCtrl = TextEditingController(text: '100');
-    String? msg;
-    bool busy = false;
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-      ),
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModal) => Padding(
-          padding: EdgeInsets.fromLTRB(
-            18,
-            18,
-            18,
-            MediaQuery.of(ctx).viewInsets.bottom + 20,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  const Icon(Icons.account_balance_wallet, color: AppTheme.ecoGreen),
-                  const SizedBox(width: 8),
-                  const Expanded(
-                    child: Text(
-                      'Captain Wallet & Online Pay',
-                      style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
-                    ),
-                  ),
-                  Text(
-                    '₹${ctrl.walletBalance}',
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w900,
-                      color: AppTheme.ecoGreen,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              Text(
-                'Credit Limit: -₹${ctrl.creditLimit} • Recharge via UPI, Cards, or NetBanking inside app.',
-                style: const TextStyle(fontSize: 12, color: AppTheme.mutedText),
-              ),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                children: [
-                  for (final preset in [50, 100, 200, 500])
-                    ActionChip(
-                      label: Text('₹$preset', style: const TextStyle(fontWeight: FontWeight.w800)),
-                      onPressed: () => amtCtrl.text = '$preset',
-                    ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: amtCtrl,
-                keyboardType: TextInputType.number,
-                decoration: InputDecoration(
-                  prefixText: '₹ ',
-                  labelText: 'Recharge Amount (₹10 – ₹10,000)',
-                  errorText: msg,
-                ),
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppTheme.ecoGreen,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 13),
-                      ),
-                      onPressed: busy
-                          ? null
-                          : () async {
-                              final amt = int.tryParse(amtCtrl.text.trim()) ?? 0;
-                              if (amt < 10 || amt > 10000) {
-                                setModal(() => msg = 'Enter ₹10 to ₹10,000');
-                                return;
-                              }
-                              setModal(() {
-                                busy = true;
-                                msg = null;
-                              });
-                              try {
-                                final res = await ctrl.createWalletRechargeOrderUrl(amt);
-                                if (res.error != null) {
-                                  setModal(() {
-                                    busy = false;
-                                    msg = res.error;
-                                  });
-                                  return;
-                                }
-                                if (res.paymentUrl != null && ctx.mounted) {
-                                  Navigator.pop(ctx);
-                                  await InAppPaymentScreen.open(
-                                    context,
-                                    paymentUrl: res.paymentUrl!,
-                                    title: 'Recharge Wallet • ₹$amt',
-                                  );
-                                  if (context.mounted) {
-                                    final ok = await ctrl.verifyWalletRecharge();
-                                    if (context.mounted) {
-                                      ScaffoldMessenger.of(context).showSnackBar(
-                                        SnackBar(
-                                          content: Text(ok
-                                              ? 'Wallet recharged successfully!'
-                                              : 'Checking gateway status — open Earnings -> Wallet to verify.'),
-                                        ),
-                                      );
-                                    }
-                                  }
-                                }
-                              } finally {
-                                if (ctx.mounted) setModal(() => busy = false);
-                              }
-                            },
-                      icon: const Icon(Icons.qr_code_2),
-                      label: Text(busy ? 'Opening...' : 'Pay Online (In-App)'),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-    amtCtrl.dispose();
   }
 
   Future<void> _askOtpDialog(BuildContext context) async {
